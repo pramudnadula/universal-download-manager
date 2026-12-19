@@ -1,0 +1,79 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { api, type Destination, type Schedule, type Verdict } from "./api";
+import { linksIn } from "./format";
+
+export type Run = (work: Promise<unknown>) => Promise<void>;
+
+export function AddForm({ run }: { run: Run }) {
+  const [text, setText] = useState("");
+  const [more, setMore] = useState(false);
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState<number | null>(null);
+  const [schedule, setSchedule] = useState<number | null>(null);
+  const [folders, setFolders] = useState<Destination[]>([]);
+  const [schedules, setSchedules] = useState<Schedule[]>([]);
+  const [notes, setNotes] = useState<{ url: string; verdict: Verdict }[]>([]);
+  const links = linksIn(text);
+
+  useEffect(() => {
+    if (more) void run(Promise.all([api.destinations().then(setFolders), api.schedules().then(setSchedules)]));
+  }, [more, run]);
+
+  const add = async (urls: string[], confirmed: boolean) => {
+    const refused: typeof notes = [];
+    for (const url of urls) {
+      const r = await api.add(url, {
+        name: urls.length === 1 && name.trim() ? name.trim() : null,
+        destinationId: folder, scheduleId: schedule, privateAddressConfirmed: confirmed,
+      });
+      if (r.result === "not_allowed") refused.push({ url, verdict: r.verdict });
+    }
+    setNotes((old) => [...old.filter((n) => !urls.includes(n.url)), ...refused]);
+  };
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!links.length) return;
+    void run(add(links, false).then(() => { setText(""); setName(""); }));
+  };
+
+  return (
+    <form className="add" onSubmit={submit}>
+      <div className="row">
+        <label className="grow">
+          <span className="sr">Links to download</span>
+          <textarea rows={Math.min(6, Math.max(1, text.split("\n").length))} value={text} spellCheck={false}
+            placeholder="Paste one or more links" onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
+        </label>
+        <button type="submit" className="primary" disabled={!links.length}>{links.length > 1 ? `Download ${links.length}` : "Download"}</button>
+        <button type="button" aria-expanded={more} onClick={() => setMore(!more)}>Options</button>
+      </div>
+      {text.trim() && !links.length && <p className="hint">Enter a link that starts with https:// or http://.</p>}
+      {more && (
+        <div className="options">
+          <label>File name<input value={name} disabled={links.length > 1} placeholder="Use the site's name" onChange={(e) => setName(e.target.value)} /></label>
+          <label>Folder
+            <select value={folder ?? ""} onChange={(e) => setFolder(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">Automatic</option>
+              {folders.map((f) => <option key={f.id} value={f.id}>{f.label}</option>)}
+            </select>
+          </label>
+          <label>Schedule
+            <select value={schedule ?? ""} onChange={(e) => setSchedule(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">Start now</option>
+              {schedules.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </label>
+        </div>
+      )}
+      {notes.map(({ url, verdict }) => (
+        <div key={url} className={`note ${verdict.decision}`} role="status">
+          <div className="grow"><strong className="clip">{url}</strong><p>{verdict.message}</p></div>
+          {verdict.decision === "needs_confirmation" &&
+            <button type="button" onClick={() => void run(add([url], true))}>Download anyway</button>}
+          <button type="button" onClick={() => setNotes(notes.filter((n) => n.url !== url))}>Dismiss</button>
+        </div>
+      ))}
+    </form>
+  );
+}

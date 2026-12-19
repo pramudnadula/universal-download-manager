@@ -1,0 +1,124 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commands;
+
+use tauri::{
+    Emitter, Manager, RunEvent, WindowEvent,
+    menu::{Menu, MenuItem},
+    tray::TrayIconBuilder,
+};
+use udm_core::DownloadState;
+use udm_engine::Tuning;
+use udm_service::{Service, Store};
+
+fn show(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn is_busy(s: &Service) -> bool {
+    s.list().is_ok_and(|l| l.iter().any(|d| matches!(d.state, DownloadState::Running | DownloadState::Processing)))
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        // Must be first: two copies must never write to one database.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // Tests can use a separate folder, so they never touch real data.
+            let data = match std::env::var_os("UDM_DATA_DIR") {
+                Some(d) => d.into(),
+                None => app.path().app_data_dir()?,
+            };
+            std::fs::create_dir_all(&data)?;
+            let downloads = match std::env::var_os("UDM_DOWNLOAD_DIR") {
+                Some(d) => d.into(),
+                None => app.path().download_dir()?,
+            };
+            let store = Store::open(&data.join("udm.db"))?;
+            let service = tauri::async_runtime::block_on(async { Service::start(store, &downloads, Tuning::default()) })?;
+            let mut events = service.events();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                loop {
+                    let sent = match events.recv().await {
+                        Ok(e) => handle.emit("udm", e),
+                        // The window missed events, so it must load the list again.
+                        Err(RecvError::Lagged(_)) => handle.emit("udm-reload", ()),
+                        Err(RecvError::Closed) => return,
+                    };
+                    if let Err(e) = sent {
+                        eprintln!("could not update the window: {e}");
+                    }
+                }
+            });
+            app.manage(service);
+
+            let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let mut tray = TrayIconBuilder::new().menu(&Menu::with_items(app, &[&open, &quit])?).on_menu_event(|app, e| {
+                match e.id().as_ref() {
+                    "open" => show(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                }
+            });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Closing the window keeps running downloads alive in the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && is_busy(&window.state::<Service>())
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::list_downloads,
+            commands::add_download,
+            commands::pause_download,
+            commands::resume_download,
+            commands::cancel_download,
+            commands::remove_download,
+            commands::replace_link,
+            commands::set_priority,
+            commands::set_download_schedule,
+            commands::open_download,
+            commands::reveal_download,
+            commands::open_library_item,
+            commands::get_settings,
+            commands::save_settings,
+            commands::list_destinations,
+            commands::choose_destination,
+            commands::list_library,
+            commands::list_schedules,
+            commands::save_schedule,
+            commands::delete_schedule,
+            commands::list_category_rules,
+            commands::save_category_rules,
+        ])
+        .build(tauri::generate_context!())
+        .expect("the app could not start");
+
+    app.run(|app, event| match event {
+        // Save every running download before the process ends.
+        RunEvent::Exit => {
+            let service = app.state::<Service>().inner().clone();
+            tauri::async_runtime::block_on(async move { service.shutdown().await });
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show(app),
+        _ => {}
+    });
+}

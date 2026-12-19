@@ -1,0 +1,153 @@
+//! The only functions the window can call. Each one takes ids, never file paths,
+//! so a fault in the window cannot open or write files elsewhere.
+
+use std::path::Path;
+use tauri::{AppHandle, State};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use udm_core::{DownloadId, DownloadState, policy::Candidate};
+use udm_service::{
+    AddOptions, Added, CategoryRule, Destination, LibraryItem, Schedule, Service, ServiceError, Settings, StoreError, View,
+};
+
+#[derive(serde::Serialize)]
+pub struct Failure {
+    message: String,
+}
+impl From<ServiceError> for Failure {
+    fn from(e: ServiceError) -> Self {
+        Self { message: e.to_string() }
+    }
+}
+impl From<StoreError> for Failure {
+    fn from(e: StoreError) -> Self {
+        Self { message: e.to_string() }
+    }
+}
+fn fail(message: impl ToString) -> Failure {
+    Failure { message: message.to_string() }
+}
+type Reply<T> = Result<T, Failure>;
+type Svc<'a> = State<'a, Service>;
+
+#[tauri::command(async)]
+pub fn list_downloads(s: Svc) -> Reply<Vec<View>> {
+    Ok(s.list()?)
+}
+#[tauri::command(async)]
+pub fn add_download(s: Svc, candidate: Candidate, options: AddOptions) -> Reply<Added> {
+    Ok(s.add(candidate, options)?)
+}
+#[tauri::command]
+pub async fn pause_download(s: Svc<'_>, id: DownloadId) -> Reply<()> {
+    Ok(s.pause(id).await?)
+}
+#[tauri::command(async)]
+pub fn resume_download(s: Svc, id: DownloadId) -> Reply<()> {
+    Ok(s.resume(id)?)
+}
+#[tauri::command]
+pub async fn cancel_download(s: Svc<'_>, id: DownloadId) -> Reply<()> {
+    Ok(s.cancel(id).await?)
+}
+#[tauri::command]
+pub async fn remove_download(s: Svc<'_>, id: DownloadId) -> Reply<()> {
+    Ok(s.remove(id).await?)
+}
+#[tauri::command(async)]
+pub fn replace_link(s: Svc, id: DownloadId, url: String, private_confirmed: bool) -> Reply<Added> {
+    Ok(s.replace_link(id, &url, private_confirmed)?)
+}
+#[tauri::command(async)]
+pub fn set_priority(s: Svc, id: DownloadId, priority: i64) -> Reply<()> {
+    Ok(s.set_priority(id, priority)?)
+}
+#[tauri::command(async)]
+pub fn set_download_schedule(s: Svc, id: DownloadId, schedule_id: Option<i64>) -> Reply<()> {
+    Ok(s.set_schedule(id, schedule_id)?)
+}
+
+/// Programs are shown in their folder instead of being started with one click.
+fn is_program(path: &Path) -> bool {
+    const PROGRAMS: [&str; 24] = [
+        "exe", "msi", "bat", "cmd", "com", "scr", "ps1", "vbs", "js", "jse", "wsf", "hta", "lnk", "reg", "jar", "app",
+        "pkg", "command", "sh", "terminal", "desktop", "appimage", "run", "workflow",
+    ];
+    path.extension().is_some_and(|e| PROGRAMS.contains(&e.to_string_lossy().to_ascii_lowercase().as_str()))
+}
+fn open(app: &AppHandle, path: &str) -> Reply<()> {
+    if !Path::new(path).exists() {
+        return Err(fail("The file was moved or deleted."));
+    }
+    if is_program(Path::new(path)) {
+        app.opener().reveal_item_in_dir(path).map_err(fail)
+    } else {
+        app.opener().open_path(path, None::<&str>).map_err(fail)
+    }
+}
+fn finished(s: &Service, id: DownloadId) -> Reply<String> {
+    let v = s.get(id)?;
+    if v.state == DownloadState::Completed { Ok(v.path) } else { Err(fail("The download is not finished.")) }
+}
+#[tauri::command(async)]
+pub fn open_download(app: AppHandle, s: Svc, id: DownloadId) -> Reply<()> {
+    open(&app, &finished(&s, id)?)
+}
+#[tauri::command(async)]
+pub fn reveal_download(app: AppHandle, s: Svc, id: DownloadId) -> Reply<()> {
+    let path = finished(&s, id)?;
+    if !Path::new(&path).exists() {
+        return Err(fail("The file was moved or deleted."));
+    }
+    app.opener().reveal_item_in_dir(path).map_err(fail)
+}
+#[tauri::command(async)]
+pub fn open_library_item(app: AppHandle, s: Svc, id: i64) -> Reply<()> {
+    let item = s.library("")?.into_iter().find(|i| i.id == id).ok_or_else(|| fail("This file is no longer listed."))?;
+    open(&app, &item.path)
+}
+
+#[tauri::command(async)]
+pub fn get_settings(s: Svc) -> Settings {
+    s.settings()
+}
+#[tauri::command(async)]
+pub fn save_settings(s: Svc, settings: Settings) -> Reply<Settings> {
+    Ok(s.set_settings(settings)?)
+}
+#[tauri::command(async)]
+pub fn list_destinations(s: Svc) -> Reply<Vec<Destination>> {
+    Ok(s.store().destinations()?)
+}
+/// The person picks the folder in the system dialog.
+#[tauri::command(async)]
+pub fn choose_destination(app: AppHandle, s: Svc, make_default: bool) -> Reply<Option<i64>> {
+    let Some(picked) = app.dialog().file().blocking_pick_folder() else { return Ok(None) };
+    let path = picked.into_path().map_err(fail)?;
+    let label = path.file_name().map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy()).into_owned();
+    Ok(Some(s.store().add_destination(&label, &path.to_string_lossy(), make_default)?))
+}
+#[tauri::command(async)]
+pub fn list_library(s: Svc, search: String) -> Reply<Vec<LibraryItem>> {
+    Ok(s.library(&search)?)
+}
+#[tauri::command(async)]
+pub fn list_schedules(s: Svc) -> Reply<Vec<Schedule>> {
+    Ok(s.store().schedules()?)
+}
+#[tauri::command(async)]
+pub fn save_schedule(s: Svc, schedule: Schedule) -> Reply<i64> {
+    Ok(s.save_schedule(&schedule)?)
+}
+#[tauri::command(async)]
+pub fn delete_schedule(s: Svc, id: i64) -> Reply<()> {
+    Ok(s.store().delete_schedule(id)?)
+}
+#[tauri::command(async)]
+pub fn list_category_rules(s: Svc) -> Reply<Vec<CategoryRule>> {
+    Ok(s.store().category_rules()?)
+}
+#[tauri::command(async)]
+pub fn save_category_rules(s: Svc, rules: Vec<CategoryRule>) -> Reply<()> {
+    Ok(s.store().set_category_rules(&rules)?)
+}
