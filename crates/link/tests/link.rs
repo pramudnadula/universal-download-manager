@@ -92,6 +92,15 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     s.remove(id.parse().unwrap()).await.unwrap();
     assert!(s.list().unwrap().is_empty());
 
+    let describe = |id: &str, url: &str| json!({"v":1,"requestId":id,"type":"describe","pageUrl":url});
+    // Neither page is a video, so no website is asked.
+    let r = b.ask(describe("5d", "https://www.youtube.com/feed/history")).await;
+    assert_eq!((&r["type"], &r["site"]["name"], &r["site"]["drm"]), (&json!("site"), &json!("YouTube"), &json!(false)));
+    assert!(r["site"]["official"]["url"].as_str().unwrap().starts_with("https://studio.youtube.com"));
+    assert_eq!(b.ask(describe("5e", "https://example.com/a")).await["site"], json!(null));
+    let r = b.ask(propose("5f", "https://video.twimg.com/ext_tw_video/1/a.mp4")).await;
+    assert_eq!(r["verdict"]["reason"], "site_not_authorised");
+
     s.set_settings(udm_service::Settings { max_active: 1, ..Default::default() }).unwrap();
     let r = b.ask(propose("6", "https://example.invalid/a.zip")).await;
     assert_eq!(r["type"], "accepted");

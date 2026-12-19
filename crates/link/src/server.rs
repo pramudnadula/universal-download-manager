@@ -21,6 +21,8 @@ use udm_core::DownloadId;
 use udm_service::{AddOptions, Added, Qualities, Service};
 
 const MAX_CLIENTS: usize = 16;
+/// A picture grows by a third as text, and must fit in one message.
+const MAX_THUMBNAIL: usize = 40 << 10;
 const MAX_WAITING: usize = 5;
 
 #[derive(Clone)]
@@ -130,6 +132,10 @@ impl Link {
                 Ok(Qualities::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
                 Err(_) => Err(ErrorCode::Unreachable),
             },
+            RequestBody::Describe { page_url } => {
+                let site = self.0.service.describe_site(&page_url, MAX_THUMBNAIL).await;
+                Ok(ReplyBody::Site { site: site.map(Box::new) })
+            }
             RequestBody::Status { id } if mine.contains(&id) => match self.0.service.get(id) {
                 Ok(v) => Ok(ReplyBody::Status {
                     id,
@@ -167,7 +173,9 @@ impl Link {
             return Err(ErrorCode::CannotTakeOver);
         }
         // Local addresses are never confirmed from the browser, only in the app.
-        let options = AddOptions { request_key: Some(key), max_height, ..Default::default() };
+        // A download that the browser already started came from the site itself.
+        let offered_by_site = take_over.is_some();
+        let options = AddOptions { request_key: Some(key), max_height, offered_by_site, ..Default::default() };
         match self.0.service.add(candidate, options) {
             Ok(Added::Accepted { id }) => Ok(ReplyBody::Accepted { id }),
             Ok(Added::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),

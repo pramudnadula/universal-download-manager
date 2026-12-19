@@ -6,8 +6,10 @@ pub mod categories;
 mod media;
 pub mod schedule;
 pub mod site_rules;
+mod sites;
 
 use serde::{Deserialize, Serialize};
+pub use sites::SiteInfo;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -71,6 +73,10 @@ pub struct AddOptions {
     pub schedule_id: Option<i64>,
     /// Highest video height for this download. `None` uses the setting.
     pub max_height: Option<u64>,
+    /// The website itself started this download in the browser, for example
+    /// with its own Download button.
+    #[serde(skip)]
+    pub offered_by_site: bool,
     /// The same key never creates a second download.
     #[serde(skip)]
     pub request_key: Option<String>,
@@ -235,7 +241,16 @@ impl Service {
     }
 
     fn context(&self, private_ok: bool) -> PolicyContext {
-        PolicyContext { private_address_confirmed: private_ok, blocked_hosts: self.settings().blocked_hosts }
+        PolicyContext {
+            private_address_confirmed: private_ok,
+            blocked_hosts: self.settings().blocked_hosts,
+            not_authorised: None,
+        }
+    }
+    /// For new links. Also asks the website modules whether the site allows it.
+    fn context_for(&self, c: &Candidate, private_ok: bool) -> PolicyContext {
+        let not_authorised = udm_sites::blocks(c).map(|s| s.message().to_string());
+        PolicyContext { not_authorised, ..self.context(private_ok) }
     }
 
     pub fn add(&self, mut c: Candidate, o: AddOptions) -> Result<Added> {
@@ -250,17 +265,23 @@ impl Service {
         }
         let id = DownloadId::new();
         let origin = origin(&c.url);
-        let context = self.context(o.private_address_confirmed);
+        let context = |c: &Candidate| {
+            if o.offered_by_site {
+                self.context(o.private_address_confirmed)
+            } else {
+                self.context_for(c, o.private_address_confirmed)
+            }
+        };
         // Rules run only for links that are allowed, and their result is
         // checked again like any other link.
         if c.kind == DownloadKind::File
-            && policy::evaluate(&c, &context).is_allowed()
+            && policy::evaluate(&c, &context(&c)).is_allowed()
             && let Some(better) = self.apply_rules(&c.url)?
         {
             c.kind = kind_of(&better);
             c.url = better;
         }
-        let verdict = match policy::approve(id, &c, &context) {
+        let verdict = match policy::approve(id, &c, &context(&c)) {
             Ok(job) => {
                 let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name);
                 let mut name = guess.unwrap_or_else(|| {
@@ -317,7 +338,7 @@ impl Service {
         if c.kind == DownloadKind::File {
             c.kind = kind_of(&c.url);
         }
-        let job = match policy::approve(DownloadId::new(), &c, &self.context(private_confirmed)) {
+        let job = match policy::approve(DownloadId::new(), &c, &self.context_for(&c, private_confirmed)) {
             Ok(job) => job,
             Err(verdict) => return Ok(Qualities::NotAllowed { verdict }),
         };
@@ -414,7 +435,7 @@ impl Service {
             suggested_name: None,
             encrypted_media_seen: false,
         };
-        match policy::approve(id, &c, &self.context(private_confirmed)) {
+        match policy::approve(id, &c, &self.context_for(&c, private_confirmed)) {
             Err(verdict) => Ok(Added::NotAllowed { verdict }),
             Ok(job) => {
                 self.store().set_url(id, job.url().as_str(), private_confirmed)?;
@@ -617,6 +638,7 @@ impl Service {
             suggested_name: None,
             encrypted_media_seen: false,
         };
+        // The website was asked when the download was added.
         let job = policy::approve(id, &c, &self.context(d.private_ok)).map_err(|v| ServiceError::Invalid(v.message))?;
         tokio::fs::create_dir_all(&d.folder).await.map_err(EngineError::from)?;
         if d.kind != DownloadKind::File {

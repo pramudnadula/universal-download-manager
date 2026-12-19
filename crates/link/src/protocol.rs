@@ -3,6 +3,7 @@ use udm_core::{
     DownloadId, DownloadState,
     policy::{Candidate, Verdict},
 };
+use udm_service::SiteInfo;
 
 pub const VERSION: u32 = 1;
 
@@ -39,6 +40,10 @@ pub enum RequestBody {
     /// Asks which qualities a stream offers, without downloading it.
     Inspect {
         candidate: Candidate,
+    },
+    /// Asks about a page of a website that the app knows. Sent after a click.
+    Describe {
+        page_url: String,
     },
     Status {
         id: DownloadId,
@@ -77,6 +82,10 @@ pub enum ReplyBody {
     },
     Qualities {
         heights: Vec<u64>,
+    },
+    /// Empty when the app does not know the website.
+    Site {
+        site: Option<Box<SiteInfo>>,
     },
     Status {
         id: DownloadId,

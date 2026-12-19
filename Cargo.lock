@@ -4683,6 +4683,7 @@ dependencies = [
  "udm-engine",
  "udm-link",
  "udm-service",
+ "udm-sites",
 ]
 
 [[package]]
@@ -4748,6 +4749,7 @@ dependencies = [
 name = "udm-service"
 version = "0.1.1"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "futures-util",
  "serde",
@@ -4761,8 +4763,18 @@ dependencies = [
  "udm-engine",
  "udm-media",
  "udm-rules",
+ "udm-sites",
  "udm-store",
  "udm-testserver",
+ "url",
+]
+
+[[package]]
+name = "udm-sites"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "udm-core",
  "url",
 ]
 

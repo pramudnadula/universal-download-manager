@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-pub const POLICY_VERSION: u32 = 2;
+pub const POLICY_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +17,7 @@ pub enum Reason {
     LiveStream,
     LoginOrPaywall,
     SiteNotPermitted,
+    SiteNotAuthorised,
     PrivateAddress,
     ExpiredLink,
     UnsupportedFormat,
@@ -32,6 +33,7 @@ impl Reason {
             Reason::LiveStream => "live_stream",
             Reason::LoginOrPaywall => "login_or_paywall",
             Reason::SiteNotPermitted => "site_not_permitted",
+            Reason::SiteNotAuthorised => "site_not_authorised",
             Reason::PrivateAddress => "private_address",
             Reason::ExpiredLink => "expired_link",
             Reason::UnsupportedFormat => "unsupported_format",
@@ -52,6 +54,7 @@ impl Reason {
             Reason::LiveStream => "This is a live stream. Only finished, on-demand media is supported.",
             Reason::LoginOrPaywall => "The site requires you to sign in or pay before this file can be downloaded.",
             Reason::SiteNotPermitted => "You have blocked downloads from this site.",
+            Reason::SiteNotAuthorised => "This website does not let other apps save its videos.",
             Reason::PrivateAddress => {
                 "This address is on your own computer or local network. Continue only if you trust it."
             }
@@ -134,6 +137,9 @@ pub struct PolicyContext {
     pub private_address_confirmed: bool,
     /// Hosts the user has blocked. Subdomains are blocked too.
     pub blocked_hosts: Vec<String>,
+    /// Set when a website is known not to allow this download, with the
+    /// explanation for the user.
+    pub not_authorised: Option<String>,
 }
 
 /// Proof that a candidate passed the policy. Its fields are private on purpose.
@@ -194,6 +200,9 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
     if c.encrypted_media_seen && (c.kind != DownloadKind::File || looks_like_media(&url)) {
         return Err(Verdict::drm(Protection::Unknown));
     }
+    if let Some(message) = &ctx.not_authorised {
+        return Err(Verdict { message: message.clone(), ..Verdict::refused(Reason::SiteNotAuthorised) });
+    }
     if is_private_host(&url) && !ctx.private_address_confirmed {
         return Err(Verdict::confirm(Reason::PrivateAddress));
     }
@@ -205,7 +214,7 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
 /// from any other site is still checked before it is downloaded.
 const DRM_SERVICES: [&str; 3] = ["netflix.com", "primevideo.com", "disneyplus.com"];
 
-fn looks_like_media(url: &Url) -> bool {
+pub fn looks_like_media(url: &Url) -> bool {
     const MEDIA: [&str; 14] =
         ["mp4", "m4v", "m4s", "m4a", "webm", "mkv", "mov", "ts", "mp3", "aac", "ogg", "flac", "m3u8", "mpd"];
     url.path().rsplit_once('.').is_some_and(|(_, ext)| MEDIA.contains(&ext.to_ascii_lowercase().as_str()))
