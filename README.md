@@ -34,7 +34,8 @@ npm --prefix apps/extension run build
 ```
 
 The app is placed in `target/debug/bundle`. Load the folder
-`apps/extension/.output/chrome-mv3` as an unpacked extension, then use Connect
+`apps/extension/dist/chrome-mv3` as an unpacked extension (not `apps/extension`
+itself, which holds only the source), then use Connect
 in the app's settings and allow the extension when the app asks.
 
 Streams with separate sound and video need [FFmpeg](https://ffmpeg.org) on the

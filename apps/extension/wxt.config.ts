@@ -1,6 +1,8 @@
 import { defineConfig } from "wxt";
 
 export default defineConfig({
+  // The default, .output, is hidden in Finder, so it is hard to pick in the browser.
+  outDir: "dist",
   // Firefox also gets Manifest V3, so both browsers run the same code.
   manifestVersion: 3,
   manifest: ({ browser }) => ({
