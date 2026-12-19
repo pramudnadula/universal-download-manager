@@ -2,12 +2,19 @@
 //! so a fault in the window cannot open or write files elsewhere.
 
 use std::path::Path;
-use tauri::{AppHandle, State};
+use std::path::PathBuf;
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use udm_core::{DownloadId, DownloadState, policy::Candidate};
+use udm_link::{
+    protocol::Client,
+    register::{self, Browser, CHROME_EXTENSION_ID, FIREFOX_EXTENSION_ID},
+    server::Link,
+};
 use udm_service::{
-    AddOptions, Added, CategoryRule, Destination, LibraryItem, Schedule, Service, ServiceError, Settings, StoreError, View,
+    AddOptions, Added, CategoryRule, Destination, LibraryItem, Schedule, Service, ServiceError, Settings, StoreError,
+    View,
 };
 
 #[derive(serde::Serialize)]
@@ -150,4 +157,83 @@ pub fn list_category_rules(s: Svc) -> Reply<Vec<CategoryRule>> {
 #[tauri::command(async)]
 pub fn save_category_rules(s: Svc, rules: Vec<CategoryRule>) -> Reply<()> {
     Ok(s.store().set_category_rules(&rules)?)
+}
+
+// Browsers
+
+pub struct Browsers(pub Option<Link>);
+
+#[derive(serde::Serialize)]
+pub struct BrowserRow {
+    name: &'static str,
+    connected: bool,
+}
+#[derive(serde::Serialize)]
+pub struct Extension {
+    #[serde(flatten)]
+    client: Client,
+    /// The id belongs to the extension made for this app.
+    ours: bool,
+}
+#[derive(serde::Serialize)]
+pub struct BrowserState {
+    available: bool,
+    browsers: Vec<BrowserRow>,
+    waiting: Vec<Extension>,
+    approved: Vec<Extension>,
+}
+
+/// The host program sits next to the app's own program.
+fn host_program() -> Reply<PathBuf> {
+    let name = if cfg!(windows) { "udm-host.exe" } else { "udm-host" };
+    Ok(std::env::current_exe().map_err(fail)?.with_file_name(name))
+}
+fn with_owner(client: Client) -> Extension {
+    let ours = matches!(
+        (client.browser.as_str(), client.extension_id.as_str()),
+        ("chromium", CHROME_EXTENSION_ID) | ("firefox", FIREFOX_EXTENSION_ID)
+    );
+    Extension { client, ours }
+}
+
+#[tauri::command(async)]
+pub fn browser_state(app: AppHandle, s: Svc, b: State<Browsers>) -> Reply<BrowserState> {
+    let home = app.path().home_dir().map_err(fail)?;
+    let host = host_program()?;
+    let approved = s.store().clients()?;
+    Ok(BrowserState {
+        available: b.0.is_some(),
+        browsers: Browser::ALL
+            .into_iter()
+            .filter(|b| b.is_installed(&home))
+            .map(|b| BrowserRow { name: b.name(), connected: b.is_connected(&home, &host) })
+            .collect(),
+        waiting: b.0.as_ref().map(|l| l.waiting()).unwrap_or_default().into_iter().map(with_owner).collect(),
+        approved: approved
+            .into_iter()
+            .map(|(browser, extension_id)| with_owner(Client { browser, extension_id }))
+            .collect(),
+    })
+}
+#[tauri::command(async)]
+pub fn connect_browser(app: AppHandle, name: String) -> Reply<()> {
+    let browser = Browser::from_name(&name).ok_or_else(|| fail("This browser is not supported."))?;
+    register::connect(browser, &app.path().home_dir().map_err(fail)?, &host_program()?).map_err(fail)?;
+    Ok(())
+}
+#[tauri::command(async)]
+pub fn disconnect_browser(app: AppHandle, name: String) -> Reply<()> {
+    let browser = Browser::from_name(&name).ok_or_else(|| fail("This browser is not supported."))?;
+    register::disconnect(browser, &app.path().home_dir().map_err(fail)?).map_err(fail)
+}
+#[tauri::command(async)]
+pub fn decide_extension(b: State<Browsers>, client: Client, approve: bool) -> Reply<()> {
+    match &b.0 {
+        Some(link) => Ok(link.decide(&client, approve)?),
+        None => Err(fail("The browser connection is off.")),
+    }
+}
+#[tauri::command(async)]
+pub fn revoke_extension(s: Svc, client: Client) -> Reply<()> {
+    Ok(s.store().revoke_client(&client.browser, &client.extension_id)?)
 }

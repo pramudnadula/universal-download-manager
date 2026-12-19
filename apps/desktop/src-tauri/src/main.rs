@@ -9,6 +9,7 @@ use tauri::{
 };
 use udm_core::DownloadState;
 use udm_engine::Tuning;
+use udm_link::server::Link;
 use udm_service::{Service, Store};
 
 fn show(app: &tauri::AppHandle) {
@@ -41,7 +42,8 @@ fn main() {
                 None => app.path().download_dir()?,
             };
             let store = Store::open(&data.join("udm.db"))?;
-            let service = tauri::async_runtime::block_on(async { Service::start(store, &downloads, Tuning::default()) })?;
+            let service =
+                tauri::async_runtime::block_on(async { Service::start(store, &downloads, Tuning::default()) })?;
             let mut events = service.events();
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -58,17 +60,31 @@ fn main() {
                     }
                 }
             });
+            // Without the browser link, the rest of the app still works.
+            let link = tauri::async_runtime::block_on(async { Link::start(service.clone(), &data.join("link.sock")) });
+            let link = link.inspect_err(|e| eprintln!("the browser link is off: {e}")).ok();
+            if let Some(l) = &link {
+                let mut changes = l.changes();
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    while !matches!(changes.recv().await, Err(tokio::sync::broadcast::error::RecvError::Closed)) {
+                        let _ = handle.emit("udm-link", ());
+                    }
+                });
+            }
+            app.manage(commands::Browsers(link));
             app.manage(service);
 
             let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let mut tray = TrayIconBuilder::new().menu(&Menu::with_items(app, &[&open, &quit])?).on_menu_event(|app, e| {
-                match e.id().as_ref() {
-                    "open" => show(app),
-                    "quit" => app.exit(0),
-                    _ => {}
-                }
-            });
+            let mut tray =
+                TrayIconBuilder::new().menu(&Menu::with_items(app, &[&open, &quit])?).on_menu_event(|app, e| {
+                    match e.id().as_ref() {
+                        "open" => show(app),
+                        "quit" => app.exit(0),
+                        _ => {}
+                    }
+                });
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
@@ -107,6 +123,11 @@ fn main() {
             commands::delete_schedule,
             commands::list_category_rules,
             commands::save_category_rules,
+            commands::browser_state,
+            commands::connect_browser,
+            commands::disconnect_browser,
+            commands::decide_extension,
+            commands::revoke_extension,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");

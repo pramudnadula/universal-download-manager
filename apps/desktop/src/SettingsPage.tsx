@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type CategoryRule, type Destination, type Schedule, type Settings } from "./api";
 import { clock, minuteOf } from "./format";
 import type { Run } from "./AddForm";
+import { BrowserSettings } from "./Browsers";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -31,6 +32,8 @@ export function SettingsPage({ run }: { run: Run }) {
         <label>Blocked sites, one on each line<textarea rows={3} value={s.blockedHosts.join("\n")} onChange={(e) => setS({ ...s, blockedHosts: e.target.value.split("\n") })} /></label>
         <button className="primary">Save</button>
       </form>
+
+      <BrowserSettings run={run} />
 
       <section>
         <h2>Folders</h2>

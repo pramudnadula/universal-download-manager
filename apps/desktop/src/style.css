@@ -50,3 +50,4 @@ th, td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); } td:firs
 .plain { margin: 0; padding: 0; list-style: none; } .saved { margin: 0; color: var(--accent); min-height: 1.4em; margin-bottom: -20px; }
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); width: 460px; padding: 20px; } dialog::backdrop { background: #0008; }
 dialog form { display: grid; gap: 12px; } dialog p { margin: 0; }
+.who { min-width: 340px; align-self: center; }

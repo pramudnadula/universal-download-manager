@@ -24,6 +24,10 @@ export interface Schedule {
   id: number; name: string; daysMask: number; startMinute: number; endMinute: number; speedLimitBps: number | null; enabled: boolean;
 }
 export interface CategoryRule { category: string; destinationId: number | null; field: string; pattern: string }
+export interface Extension { browser: string; extensionId: string; ours: boolean }
+export interface BrowserState {
+  available: boolean; browsers: { name: string; connected: boolean }[]; waiting: Extension[]; approved: Extension[];
+}
 export type AppEvent =
   | { type: "changed"; data: Download }
   | { type: "removed"; data: string }
@@ -56,6 +60,13 @@ export const api = {
   deleteSchedule: (id: number) => invoke<void>("delete_schedule", { id }),
   rules: () => invoke<CategoryRule[]>("list_category_rules"),
   saveRules: (rules: CategoryRule[]) => invoke<void>("save_category_rules", { rules }),
+  browsers: () => invoke<BrowserState>("browser_state"),
+  connectBrowser: (name: string) => invoke<void>("connect_browser", { name }),
+  disconnectBrowser: (name: string) => invoke<void>("disconnect_browser", { name }),
+  decide: ({ browser, extensionId }: Extension, approve: boolean) =>
+    invoke<void>("decide_extension", { client: { browser, extensionId }, approve }),
+  revoke: ({ browser, extensionId }: Extension) => invoke<void>("revoke_extension", { client: { browser, extensionId } }),
+  onLink: (f: () => void) => listen("udm-link", f),
   onEvent: (f: (e: AppEvent) => void) => listen<AppEvent>("udm", (e) => f(e.payload)),
   onReload: (f: () => void) => listen("udm-reload", f),
 };

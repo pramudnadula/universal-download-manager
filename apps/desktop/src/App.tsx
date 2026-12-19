@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, messageOf, type Download, type Progress } from "./api";
 import { AddForm } from "./AddForm";
+import { ExtensionRequests } from "./Browsers";
 import { DownloadList } from "./DownloadList";
 import { Library } from "./Library";
 import { SettingsPage } from "./SettingsPage";
@@ -71,6 +72,7 @@ export function App() {
       <main>
         <h1>{PAGES.find(([id]) => id === page)![1]}</h1>
         {error && <p role="alert" className="alert">{error}<button onClick={() => setError("")}>Dismiss</button></p>}
+        <ExtensionRequests run={run} />
         {page === "library" ? <Library run={run} finished={all.filter((d) => d.state === "completed").length} />
           : page === "settings" ? <SettingsPage run={run} />
           : <>
