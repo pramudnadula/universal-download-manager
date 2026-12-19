@@ -146,6 +146,11 @@ impl Link {
                 Ok(Options::Found(options)) => Ok(ReplyBody::Options { options }),
                 Ok(Options::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
                 Err(ServiceError::FfmpegMissing) => Err(ErrorCode::FfmpegMissing),
+                Err(ServiceError::Site { code, .. }) => Err(match code {
+                    "video_unavailable" => ErrorCode::VideoUnavailable,
+                    "site_busy" => ErrorCode::SiteBusy,
+                    _ => ErrorCode::SiteFailed,
+                }),
                 Err(_) => Err(ErrorCode::Unreachable),
             },
             // Only for downloads that this extension added.

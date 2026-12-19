@@ -144,6 +144,12 @@ pub enum ErrorCode {
     Unreachable,
     /// The stream needs FFmpeg, which is not installed.
     FfmpegMissing,
+    /// The website removed the video, or never had it.
+    VideoUnavailable,
+    /// The website wants fewer requests.
+    SiteBusy,
+    /// yt-dlp could not read the page. An update may help.
+    SiteFailed,
 }
 
 impl Reply {

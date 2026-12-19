@@ -16,6 +16,9 @@ impl Site for YouTube {
     fn media_hosts(&self) -> &'static [&'static str] {
         &["googlevideo.com"]
     }
+    fn tool(&self) -> bool {
+        true
+    }
     fn message(&self) -> &'static str {
         "YouTube does not let other apps save its videos. If you uploaded this video, you can download it in YouTube Studio."
     }

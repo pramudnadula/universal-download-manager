@@ -8,6 +8,7 @@ pub mod options;
 pub mod schedule;
 pub mod site_rules;
 mod sites;
+mod tool;
 
 pub use options::{Choice, Found, Options};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,7 @@ use std::{
 };
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
+pub use tool::{Save, ToolsState};
 use udm_core::{
     DownloadId, DownloadKind, DownloadState, Part, names,
     policy::{self, Candidate, PolicyContext, Verdict},
@@ -170,6 +172,9 @@ pub enum ServiceError {
     FfmpegMissing,
     #[error("FFmpeg could not join the sound and video: {0}")]
     Ffmpeg(String),
+    /// `code` is stable and translated by the interface.
+    #[error("{text}")]
+    Site { code: &'static str, text: String },
     #[error("this action is not possible right now")]
     WrongState,
     #[error("{0}")]
@@ -180,6 +185,7 @@ impl ServiceError {
         match self {
             Self::Engine(e) => e.code(),
             Self::Refused(r) => r.reason.code(),
+            Self::Site { code, .. } => code,
             Self::FfmpegMissing => "ffmpeg_missing",
             Self::Ffmpeg(_) => "ffmpeg_failed",
             _ => "internal_error",
@@ -212,6 +218,7 @@ struct Inner {
     events: broadcast::Sender<Event>,
     wake: Notify,
     shutdown: CancellationToken,
+    tools: tool::Tools,
 }
 
 #[derive(Clone)]
@@ -234,6 +241,7 @@ impl Service {
             events: broadcast::channel(1024).0,
             wake: Notify::new(),
             shutdown: CancellationToken::new(),
+            tools: Default::default(),
         }));
         tokio::spawn(service.clone().queue_loop());
         tokio::spawn(service.clone().progress_loop());
@@ -266,8 +274,33 @@ impl Service {
     }
     /// For new links. Also asks the website modules whether the site allows it.
     fn context_for(&self, c: &Candidate, private_ok: bool) -> PolicyContext {
-        let not_authorised = udm_sites::blocks(c).map(|s| s.message().to_string());
+        let ready = c.kind == DownloadKind::Site && self.can_save(&c.url) == Save::Ready;
+        let site = udm_sites::blocks(c).filter(|_| !ready);
+        let not_authorised = site.map(|s| self.not_yet(s, &c.url).unwrap_or_else(|| s.message().into()));
         PolicyContext { not_authorised, ..self.context(private_ok) }
+    }
+    /// Better than the site's own message if website downloads are involved.
+    fn not_yet(&self, site: &dyn udm_sites::Site, link: &str) -> Option<String> {
+        let name = site.name();
+        match self.can_save(link) {
+            Save::No | Save::OpenVideo => None,
+            Save::Off => Some(format!(
+                "The app can save public videos from {name} after you turn on website downloads in its settings."
+            )),
+            Save::Ready => Some(format!(
+                "Choose what to save. {name}'s terms may forbid it, so save only videos that you may copy."
+            )),
+        }
+    }
+    /// Finds out what a link is. Whoever asks cannot choose the website kind.
+    fn settle(&self, c: &mut Candidate) {
+        c.url = c.url.trim().to_string();
+        if matches!(c.kind, DownloadKind::File | DownloadKind::Site) {
+            c.kind = kind_of(&c.url);
+            if let Some((_, link)) = self.tool_link(&c.url).filter(|_| self.can_save(&c.url) == Save::Ready) {
+                (c.kind, c.url) = (DownloadKind::Site, link);
+            }
+        }
     }
 
     pub fn add(&self, mut c: Candidate, o: AddOptions) -> Result<Added> {
@@ -276,10 +309,7 @@ impl Service {
         {
             return Ok(Added::Accepted { id });
         }
-        c.url = c.url.trim().to_string();
-        if c.kind == DownloadKind::File {
-            c.kind = kind_of(&c.url);
-        }
+        self.settle(&mut c);
         let id = DownloadId::new();
         let origin = origin(&c.url);
         let context = |c: &Candidate| {
@@ -425,16 +455,24 @@ impl Service {
 
     /// Reads which qualities a stream offers. Nothing is added or saved.
     pub async fn qualities(&self, mut c: Candidate, private_confirmed: bool) -> Result<Qualities> {
-        c.url = c.url.trim().to_string();
-        if c.kind == DownloadKind::File {
-            c.kind = kind_of(&c.url);
-        }
+        self.settle(&mut c);
         let job = match policy::approve(DownloadId::new(), &c, &self.context_for(&c, private_confirmed)) {
             Ok(job) => job,
             Err(verdict) => return Ok(Qualities::NotAllowed { verdict }),
         };
         if c.kind == DownloadKind::File {
             return Ok(Qualities::Found { heights: vec![] });
+        }
+        if c.kind == DownloadKind::Site {
+            return match self.look_at(&job, false).await {
+                Ok(v) => {
+                    let mut heights: Vec<u64> = v.found.videos.iter().filter_map(|c| c.height).collect();
+                    heights.dedup();
+                    Ok(Qualities::Found { heights })
+                }
+                Err(ServiceError::Refused(r)) => Ok(Qualities::NotAllowed { verdict: options::verdict(r) }),
+                Err(e) => Err(e),
+            };
         }
         match tokio::time::timeout(Duration::from_secs(15), self.heights(&job)).await {
             Err(_) => Err(EngineError::Incomplete.into()),
@@ -535,7 +573,7 @@ impl Service {
         if !matches!(d.state, DownloadState::Paused | DownloadState::Failed | DownloadState::Cancelled) {
             return Err(ServiceError::WrongState);
         }
-        let c = Candidate {
+        let mut c = Candidate {
             url: url.trim().into(),
             kind: d.kind,
             page_origin: None,
@@ -543,6 +581,12 @@ impl Service {
             title: None,
             encrypted_media_seen: false,
         };
+        if d.kind == DownloadKind::Site {
+            self.settle(&mut c);
+            if c.kind != d.kind {
+                return Err(ServiceError::Invalid("use the link of a video on the same kind of website".into()));
+            }
+        }
         match policy::approve(id, &c, &self.context_for(&c, private_confirmed)) {
             Err(verdict) => Ok(Added::NotAllowed { verdict }),
             Ok(job) => {
@@ -757,6 +801,9 @@ impl Service {
         // The website was asked when the download was added.
         let job = policy::approve(id, &c, &self.context(d.private_ok)).map_err(|v| ServiceError::Invalid(v.message))?;
         tokio::fs::create_dir_all(&d.folder).await.map_err(EngineError::from)?;
+        if d.kind == DownloadKind::Site {
+            return self.download_site(d, job, stop, counter).await;
+        }
         if d.kind != DownloadKind::File {
             return self.download_media(d, job, stop, counter).await;
         }

@@ -67,6 +67,11 @@ pub trait Site: Sync {
     fn official_way(&self) -> Option<&'static str> {
         None
     }
+    /// True if yt-dlp saves public videos of this site, and a real download
+    /// was tested.
+    fn tool(&self) -> bool {
+        false
+    }
     /// True if a link of the site can also be a post without a video.
     fn has_posts(&self) -> bool {
         false
