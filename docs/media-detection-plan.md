@@ -1,6 +1,6 @@
 # Plan: media detection and the download panel
 
-Written on 19 December 2026 and approved the same day. **Phases 1 and 2 are
+Written on 19 December 2026 and approved the same day. **Phases 1 to 3 are
 done.** The other phases have not started. The gaps below describe the code before phase 1.
 
 ## Goal
@@ -163,6 +163,20 @@ quality with each sound track, and compares resolution, length, codec and tone.
 - **Done when** the nine steps of the brief pass from start to finish: open, play,
   detect, choose, download and check the file. Fixes gap 5.
 
+**Result:** done, in Chrome and on the local test site. How it works:
+
+- The extension asks the app about the links of videos that can be seen, once for
+  each video. A refusal is final. If the app is closed, it asks again later, less
+  and less often. Titles are sent only with a chosen download.
+- Browsers ignore clicks outside the fullscreen element. The button therefore moves
+  into the fullscreen player. A video that is fullscreen by itself cannot contain a
+  button, so the button hides until fullscreen ends.
+- If the player has a control in the corner, the button takes the other corner or
+  a place above the player.
+- The panel follows only downloads that this extension added.
+- For the tests, a build option lets names under `.test` lead to the local test site.
+  It is off in every build for people, and all other address checks stay on.
+
 ### Phase 4: website adapters
 
 - Exact results for the nine websites, shown as separate facts: video detected,
@@ -182,6 +196,7 @@ quality with each sound track, and compares resolution, length, codec and tone.
 
 - DRM-protected, live and encrypted streams are refused.
 - Videos that need a sign-in fail, because cookies are never sent to the app.
+- A video that is fullscreen without the player around it cannot show the button.
 - Some players hide or build their media inside the page. Those get no button.
 
 [wr]: https://developer.chrome.com/docs/extensions/reference/api/webRequest

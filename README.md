@@ -66,11 +66,15 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 **Show a download button on videos**. Your browser asks you to let the extension
 read the websites you visit. The extension uses this to notice videos and the
 type and size of media files. It keeps these links in the browser's memory until
-you close the tab, never on disk, and not for private windows. When you choose a
-download, it sends that link, the title and the website's name to the app. If the
-page later loads a newer link to the same video, it sends that too, so an expired
-download can continue. Nothing else is sent. Turning the option off removes the
-permission.
+you close the tab, never on disk, and not for private windows.
+
+The button appears only when the app can save the video. To know that, the
+extension sends the media links of videos you can see, and the website's name, to
+the app on your computer. The app then reads the stream's lists or the file's
+details from the server that holds the video. This happens before you click, but
+nothing is saved. When you choose a download, the extension also sends the title.
+If the page later loads a newer link to the same video, it sends that too, so an
+expired download can continue. Turning the option off removes the permission.
 
 ## Build it yourself
 

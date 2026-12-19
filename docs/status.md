@@ -22,10 +22,16 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   Adding a download from the extension was tested only with automated tests.
 - The download button on videos, the list of qualities and the messages for
   YouTube and DRM pages, with the real extension in hidden Chrome and a local
-  test site. This includes a player from another site inside a page. The real app
-  received and kept the chosen quality. Because the app refuses local addresses
-  from the extension, the test supplied the list of qualities. Reading a
-  stream's qualities and saving the chosen one have their own automated tests.
+  test site. This includes a player from another site inside a page.
+- From the button in a page to a finished file, in one run: hidden Chrome, the real
+  extension, the connection program and the app's own code without its window.
+  HLS, DASH joined by FFmpeg, sound only and a single file were saved, also from a
+  fullscreen player and from the extension's window. FFmpeg confirmed resolution,
+  length and sound. The app refuses local addresses, so a special test build treats
+  names under `.test` as the local test site. Builds for people do not contain this.
+- No button for encrypted streams, live streams and everything else that the app
+  cannot save. The panel, its progress, small players, dialogs, and places with a
+  control of the player (same test).
 - Modules for nine video websites and three DRM services: links, reasons and the
   rule that their videos are refused (automated tests). Titles and pictures from
   the real YouTube, Vimeo and Dailymotion services.
@@ -50,9 +56,8 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Names from titles, the question about duplicates, sending only the website's
   origin, and continuing a failed download with a newer link (automated tests).
 - The extension sending the chosen option and title, the second question for a
-  duplicate, and passing on a newer link by itself, in hidden Chrome. The test
-  supplied the app's answers, because the app refuses local addresses from the
-  extension. The fallback for an older app was tested with a stand-in app.
+  duplicate, and passing on a newer link by itself, in hidden Chrome with the
+  app's real answers. The fallback for an older app was tested with a stand-in app.
 - Choosing quality, sound and subtitles in the app's window, with stand-in answers
   from the app.
 - Site rules and the assistant's consent checks (automated tests). The
@@ -70,7 +75,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Edge and Firefox with the real extension. The Firefox version was only built.
 - The browser's own question when the download button is turned on, and the
   button on real video sites. Players that hide their links are not found.
-- Saving a video from the button in a page to a finished file in one run.
+- The button together with the app's window, in a browser that people use.
 - Options of real websites, and video or sound formats other than those above.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.

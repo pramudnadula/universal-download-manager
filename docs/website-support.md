@@ -52,7 +52,8 @@ which way of downloading the website allows. The download policy then decides.
   other files from these websites still work.
 - **Exception:** a download that the website itself starts in the browser, such as
   Vimeo's own Download button or YouTube Studio, may be taken over by the app.
-- **The video button** does not appear for these websites.
+- **The video button** does not appear for these websites, and their links are not
+  checked in advance.
 - **Panel:** the extension shows one of four answers: media found, not allowed
   (with the official page if there is one), protected by DRM, or not found. Title,
   picture and length appear where the website gives them.

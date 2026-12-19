@@ -2,6 +2,12 @@
 
 ## Not released yet
 
+- New: "Download this video" opens a panel with the picture, title and a table of
+  formats, qualities and sizes. It also shows the progress of the download. It
+  stays clear of the player's own controls and works in small players, dialogs
+  and fullscreen.
+- Changed: the download button appears only after the app confirmed that it can
+  save the video. The app checks the links of videos you can see for this.
 - New: an optional download button on videos. It is off until you turn it on in
   the extension, because it needs permission to read the websites you visit.
 - With the button on, the extension also finds players that come from another
