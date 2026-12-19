@@ -1,7 +1,8 @@
 # Universal Download Manager
 
-A free, open-source download manager for Mac and Windows, with a browser
-extension. It is written from scratch and is not a fork of another app.
+A free, open-source download manager for the desktop, with a browser extension.
+It is ready to download for Macs with Apple silicon. The Windows version is
+written but has not been tested on Windows yet. It is written from scratch and is not a fork of another app.
 
 This is an early version. [docs/status.md](docs/status.md) lists what was tested
 and what is missing.
@@ -28,12 +29,12 @@ Get the files from the
 The app is not signed with a paid developer certificate, so your computer warns
 you the first time.
 
-**Windows 10 or 11 (64-bit):** run the file that ends in `windows-x64-setup.exe`.
-If SmartScreen appears, choose **More info**, then **Run anyway**.
-
 **Mac with Apple silicon:** open the file that ends in `macos-arm64.zip` and move
 the app to Applications. Open it once. If the Mac blocks it, go to **System
 Settings > Privacy & Security** and choose **Open Anyway**.
+
+**Windows 10 or 11 (64-bit):** there is no installer to download yet. You can
+[build it yourself](#build-it-yourself), but it is untested.
 
 **FFmpeg (optional):** streams with separate sound and video need
 [FFmpeg](https://ffmpeg.org). On Windows run `winget install ffmpeg`, on a Mac
@@ -60,7 +61,8 @@ npm --prefix apps/desktop run bundle:debug
 npm --prefix apps/extension run build
 ```
 
-The app is placed in `target/debug/bundle`, and the extension in
+The app is placed in `target/debug/bundle` (on Windows, an installer in its
+`nsis` folder), and the extension in
 `apps/extension/dist/chrome-mv3`. Load that folder, not `apps/extension`, which
 holds only the source.
 
