@@ -1,7 +1,7 @@
 {
   "name": "udm-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
@@ -10,6 +10,7 @@
     "test": "vitest run",
     "tauri": "tauri",
     "bundle": "node scripts/host.mjs && tauri build --config src-tauri/tauri.bundle.conf.json",
+    "bundle:intel": "node scripts/host.mjs --target x86_64-apple-darwin && tauri build --target x86_64-apple-darwin --config src-tauri/tauri.bundle.conf.json",
     "bundle:debug": "node scripts/host.mjs --debug && tauri build --debug --config src-tauri/tauri.bundle.conf.json"
   },
   "dependencies": {

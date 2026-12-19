@@ -1,5 +1,5 @@
 // Collects the licence texts of all libraries that are part of the app.
-// Usage: node licenses.mjs OUTPUT. Run after `npm ci` in both app folders.
+// Usage: node licenses.mjs OUTPUT [TARGET]. Run after `npm ci` in both app folders.
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
 const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "inherit"] }).toString();
-const target = run("rustc", ["-vV"]).match(/^host: (.+)$/m)[1];
+const target = process.argv[3] ?? run("rustc", ["-vV"]).match(/^host: (.+)$/m)[1];
 const meta = JSON.parse(run("cargo", ["metadata", "--format-version", "1", "--locked", "--filter-platform", target]));
 const packages = new Map(meta.packages.map((p) => [p.id, p]));
 const nodes = new Map(meta.resolve.nodes.map((n) => [n.id, n]));

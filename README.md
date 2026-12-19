@@ -1,8 +1,8 @@
 # Universal Download Manager
 
 A free, open-source download manager for the desktop, with a browser extension.
-It is ready to download for Macs with Apple silicon. The Windows version is
-written but has not been tested on Windows yet. It is written from scratch and is not a fork of another app.
+It is ready to download for Macs. The Windows version is written but has not been
+tested on Windows yet. The app is new code, not a fork of another app.
 
 This is an early version. [docs/status.md](docs/status.md) lists what was tested
 and what is missing.
@@ -22,19 +22,24 @@ It does not download DRM-protected, encrypted or live streams, so it does not
 work with Netflix, Prime Video or Disney+. It contains no decryption code.
 Download only files that you are allowed to.
 
+## Download
+
+Every file is on the [latest release](https://github.com/pramudnadula/universal-download-manager/releases/latest) page.
+
+| For | File that ends in | State |
+| --- | --- | --- |
+| Mac with Apple silicon (M1 or newer) | `Mac-Apple-Silicon.zip` | Tested |
+| Mac with an Intel processor | `Mac-Intel.zip` | Built, not yet tried on an Intel Mac |
+| Browser extension for Chrome, Brave and Edge | `Browser-Extension.zip` | Tested in Brave |
+| Windows 10 or 11 (64-bit) | None yet | Written, not tested. You can [build it yourself](#build-it-yourself) |
+
+To see which Mac you have, open the Apple menu and choose **About This Mac**.
+
 ## Install
 
-Get the files from the
-[latest release](https://github.com/pramudnadula/universal-download-manager/releases/latest).
-The app is not signed with a paid developer certificate, so your computer warns
-you the first time.
-
-**Mac with Apple silicon:** open the file that ends in `macos-arm64.zip` and move
-the app to Applications. Open it once. If the Mac blocks it, go to **System
-Settings > Privacy & Security** and choose **Open Anyway**.
-
-**Windows 10 or 11 (64-bit):** there is no installer to download yet. You can
-[build it yourself](#build-it-yourself), but it is untested.
+**Mac:** open the zip file and move the app to Applications. Open it once. The app
+is not signed with a paid Apple certificate, so the Mac may block it. If it does,
+go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 **FFmpeg (optional):** streams with separate sound and video need
 [FFmpeg](https://ffmpeg.org). On Windows run `winget install ffmpeg`, on a Mac
@@ -42,7 +47,7 @@ Settings > Privacy & Security** and choose **Open Anyway**.
 
 ### Add the browser extension
 
-1. Unpack the file that ends in `chrome-extension.zip` into a folder you will keep.
+1. Unpack the file that ends in `Browser-Extension.zip` into a folder you will keep.
 2. Open `chrome://extensions`, `brave://extensions` or `edge://extensions` and
    turn on **Developer mode**.
 3. Choose **Load unpacked** and pick the `chrome-mv3` folder.
@@ -95,9 +100,11 @@ Without FFmpeg, the test for joining sound and video only checks the message.
 ## Release a new version
 
 1. Change the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json`
-   and `apps/extension/package.json`.
-2. Add a section for it to [CHANGELOG.md](CHANGELOG.md) and merge to `main`.
-3. Push a tag such as `v0.2.0`. GitHub builds the files and publishes the release.
+   and the `package.json` of `apps/desktop` and `apps/extension`.
+2. Run `npm install --package-lock-only` in both app folders and `cargo check`, so
+   the lock files get the new version.
+3. Add a section for it to [CHANGELOG.md](CHANGELOG.md) and merge to `main`.
+4. Push a tag such as `v0.2.0`. GitHub builds the files and publishes the release.
 
 ## Licence
 

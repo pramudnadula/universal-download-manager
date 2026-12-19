@@ -4645,7 +4645,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "udm-assist"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anthropic",
  "keyring",
@@ -4659,7 +4659,7 @@ dependencies = [
 
 [[package]]
 name = "udm-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "url",
@@ -4668,7 +4668,7 @@ dependencies = [
 
 [[package]]
 name = "udm-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4687,7 +4687,7 @@ dependencies = [
 
 [[package]]
 name = "udm-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "futures-util",
  "httpdate",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "udm-link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -4722,7 +4722,7 @@ dependencies = [
 
 [[package]]
 name = "udm-media"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "m3u8-rs",
  "quick-xml 0.41.0",
@@ -4733,7 +4733,7 @@ dependencies = [
 
 [[package]]
 name = "udm-rules"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -4746,7 +4746,7 @@ dependencies = [
 
 [[package]]
 name = "udm-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "futures-util",
@@ -4768,7 +4768,7 @@ dependencies = [
 
 [[package]]
 name = "udm-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rusqlite",
  "serde",
@@ -4780,7 +4780,7 @@ dependencies = [
 
 [[package]]
 name = "udm-testserver"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "tokio",
 ]
