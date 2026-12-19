@@ -298,6 +298,8 @@ fn find_ffmpeg() -> Option<PathBuf> {
     // Apps started from the desktop often have a short PATH.
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from))
+        // Windows' own package manager puts programs here.
+        .chain(std::env::var_os("LOCALAPPDATA").map(|d| Path::new(&d).join("Microsoft/WinGet/Links")))
         .filter(|p| p.is_absolute())
         .map(|p| p.join(name))
         .find(|p| p.is_file())
@@ -325,6 +327,8 @@ async fn merge(
     };
     c.args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-f", format]).arg(local(out));
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no black window appears
     let run = c.output();
     let result = tokio::select! {
         _ = stop.cancelled() => return Err(EngineError::Stopped.into()),

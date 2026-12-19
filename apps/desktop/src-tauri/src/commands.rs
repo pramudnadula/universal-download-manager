@@ -10,7 +10,7 @@ use udm_assist::DataClass;
 use udm_core::{DownloadId, DownloadState, policy::Candidate};
 use udm_link::{
     protocol::Client,
-    register::{self, Browser, CHROME_EXTENSION_ID, FIREFOX_EXTENSION_ID},
+    register::{self, Browser, CHROME_EXTENSION_ID, FIREFOX_EXTENSION_ID, Place},
     server::Link,
 };
 use udm_service::{
@@ -193,6 +193,9 @@ fn host_program() -> Reply<PathBuf> {
     let name = if cfg!(windows) { "udm-host.exe" } else { "udm-host" };
     Ok(std::env::current_exe().map_err(fail)?.with_file_name(name))
 }
+fn place(app: &AppHandle) -> Reply<Place> {
+    Ok(Place::user(app.path().home_dir().map_err(fail)?))
+}
 fn with_owner(client: Client) -> Extension {
     let ours = matches!(
         (client.browser.as_str(), client.extension_id.as_str()),
@@ -203,17 +206,17 @@ fn with_owner(client: Client) -> Extension {
 
 #[tauri::command(async)]
 pub fn browser_state(app: AppHandle, s: Svc, b: State<Browsers>) -> Reply<BrowserState> {
-    let home = app.path().home_dir().map_err(fail)?;
+    let place = place(&app)?;
     let host = host_program()?;
     let approved = s.store().clients()?;
     Ok(BrowserState {
         available: b.0.is_some(),
         browsers: Browser::ALL
             .into_iter()
-            .filter(|b| b.is_installed(&home))
+            .filter(|b| b.is_installed(&place))
             .map(|b| BrowserRow {
                 name: b.name(),
-                connected: b.is_connected(&home, &host),
+                connected: b.is_connected(&place, &host),
                 with_chrome: b.shares_chrome_folder(),
             })
             .collect(),
@@ -227,13 +230,13 @@ pub fn browser_state(app: AppHandle, s: Svc, b: State<Browsers>) -> Reply<Browse
 #[tauri::command(async)]
 pub fn connect_browser(app: AppHandle, name: String) -> Reply<()> {
     let browser = Browser::from_name(&name).ok_or_else(|| fail("This browser is not supported."))?;
-    register::connect(browser, &app.path().home_dir().map_err(fail)?, &host_program()?).map_err(fail)?;
+    register::connect(browser, &place(&app)?, &host_program()?).map_err(fail)?;
     Ok(())
 }
 #[tauri::command(async)]
 pub fn disconnect_browser(app: AppHandle, name: String) -> Reply<()> {
     let browser = Browser::from_name(&name).ok_or_else(|| fail("This browser is not supported."))?;
-    register::disconnect(browser, &app.path().home_dir().map_err(fail)?).map_err(fail)
+    register::disconnect(browser, &place(&app)?).map_err(fail)
 }
 #[tauri::command(async)]
 pub fn decide_extension(b: State<Browsers>, client: Client, approve: bool) -> Reply<()> {

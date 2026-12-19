@@ -1,17 +1,14 @@
 //! The private connection between browser extensions and the app.
 //!
 //! Browser extension <-> `udm-host` (started by the browser) <-> app.
-//! There is no network port. The app listens on a local socket that only the
-//! same system user can open, and each extension needs the user's approval.
+//! There is no network port. The app listens on a local socket, or a named pipe
+//! on Windows, that only the same system user can open. Each extension also
+//! needs the user's approval.
 
 pub mod protocol;
 pub mod register;
-#[cfg(unix)]
 pub mod server;
-/// Windows needs a named pipe, which is not written yet.
-#[cfg(not(unix))]
-#[path = "server_missing.rs"]
-pub mod server;
+pub mod transport;
 
 use std::{io, path::PathBuf};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -26,6 +23,9 @@ pub fn data_dir() -> Option<PathBuf> {
     if let Some(d) = std::env::var_os("UDM_DATA_DIR") {
         return Some(d.into());
     }
+    if cfg!(windows) {
+        return Some(PathBuf::from(std::env::var_os("APPDATA")?).join(APP_ID));
+    }
     let home = PathBuf::from(std::env::var_os("HOME")?);
     if cfg!(target_os = "macos") {
         return Some(home.join("Library/Application Support").join(APP_ID));
@@ -34,6 +34,7 @@ pub fn data_dir() -> Option<PathBuf> {
     Some(base.unwrap_or_else(|| home.join(".local/share")).join(APP_ID))
 }
 
+/// On Windows no such file exists, but the pipe is named after this path.
 pub fn socket_path() -> Option<PathBuf> {
     data_dir().map(|d| d.join("link.sock"))
 }

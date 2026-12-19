@@ -2,18 +2,19 @@
 
 use crate::{
     protocol::{Client, ErrorCode, Reply, ReplyBody, Request, RequestBody, VERSION},
-    read_frame, write_frame,
+    read_frame,
+    transport::Listener,
+    write_frame,
 };
 use std::{
     collections::HashSet,
     io,
-    os::unix::fs::{MetadataExt, PermissionsExt},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{
-    net::{UnixListener, UnixStream},
+    io::{AsyncRead, AsyncWrite},
     sync::{Semaphore, broadcast},
 };
 use udm_core::DownloadId;
@@ -26,53 +27,27 @@ const MAX_WAITING: usize = 5;
 pub struct Link(Arc<State>);
 struct State {
     service: Service,
-    path: PathBuf,
     /// Extensions that are waiting for the user's decision.
     waiting: Mutex<Vec<Client>>,
     changed: broadcast::Sender<()>,
-}
-impl Drop for State {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 impl Link {
     /// Must run inside Tokio.
     pub fn start(service: Service, path: &Path) -> io::Result<Self> {
-        let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-        std::fs::create_dir_all(folder)?;
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700))?;
-        if std::os::unix::net::UnixStream::connect(path).is_ok() {
-            return Err(io::ErrorKind::AddrInUse.into());
-        }
-        match std::fs::remove_file(path) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-            _ => {}
-        }
-        let listener = UnixListener::bind(path)?;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-        let me = std::fs::metadata(path)?.uid();
-        let link = Self(Arc::new(State {
-            service,
-            path: path.into(),
-            waiting: Mutex::default(),
-            changed: broadcast::channel(16).0,
-        }));
+        let mut listener = Listener::bind(path)?;
+        let link = Self(Arc::new(State { service, waiting: Mutex::default(), changed: broadcast::channel(16).0 }));
         let room = Arc::new(Semaphore::new(MAX_CLIENTS));
         let shared = link.clone();
         tokio::spawn(async move {
             loop {
                 let socket = match listener.accept().await {
-                    Ok((s, _)) => s,
+                    Ok(s) => s,
                     Err(_) => {
                         tokio::time::sleep(Duration::from_millis(200)).await;
                         continue;
                     }
                 };
-                if !socket.peer_cred().is_ok_and(|c| c.uid() == me) {
-                    continue;
-                }
                 let Ok(place) = room.clone().try_acquire_owned() else { continue };
                 let link = shared.clone();
                 tokio::spawn(async move {
@@ -109,7 +84,7 @@ impl Link {
         self.0.service.store().client_approved(&c.browser, &c.extension_id).unwrap_or(false)
     }
 
-    async fn serve(&self, mut socket: UnixStream) -> io::Result<()> {
+    async fn serve(&self, mut socket: impl AsyncRead + AsyncWrite + Unpin) -> io::Result<()> {
         let first = tokio::time::timeout(Duration::from_secs(5), read_frame(&mut socket)).await??;
         let Some(client) = first.and_then(|b| serde_json::from_slice::<Client>(&b).ok()) else { return Ok(()) };
         if client.browser.len() > 32 || client.extension_id.len() > 128 {
