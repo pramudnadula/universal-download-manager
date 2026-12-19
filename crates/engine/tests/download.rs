@@ -311,3 +311,16 @@ fn finishing_never_replaces_a_file() {
     assert_eq!(std::fs::read(out).unwrap(), b"new");
     assert!(!d.path().join("p").exists());
 }
+
+#[tokio::test]
+async fn playlists_cannot_point_at_private_addresses() {
+    let d = tempfile::tempdir().unwrap();
+    let (e, stop) = (engine(0), CancellationToken::new());
+    let public = job("https://example.com/a.m3u8", false);
+    for bad in ["http://192.168.0.1/1.ts", "http://localhost/1.ts", "file:///etc/passwd"] {
+        let url = bad.parse().unwrap();
+        let r = e.fetch_segment(&public, &url, None, &d.path().join("1"), &stop, &|_| {}).await;
+        assert!(matches!(r, Err(EngineError::PrivateAddress | EngineError::BadRedirect)), "{bad}");
+        assert!(e.fetch_small(&public, &url, 10, &stop).await.is_err());
+    }
+}

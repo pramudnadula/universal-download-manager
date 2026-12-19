@@ -30,7 +30,11 @@ use tokio::{
     io::{AsyncSeekExt, AsyncWriteExt, BufWriter, SeekFrom},
 };
 use tokio_util::sync::CancellationToken;
-use udm_core::{DownloadKind, Part, Validator, policy::ApprovedJob};
+use udm_core::{
+    DownloadKind, Part, Validator,
+    policy::{ApprovedJob, is_private_host},
+};
+use url::Url;
 
 /// Receives progress. Calls must be quick because they run between writes.
 pub trait Observer: Send + Sync + 'static {
@@ -119,9 +123,24 @@ impl HttpEngine {
     pub async fn fetch_small(
         &self,
         job: &ApprovedJob,
-        url: &url::Url,
+        url: &Url,
         max: usize,
-    ) -> Result<(url::Url, Vec<u8>), EngineError> {
+        stop: &CancellationToken,
+    ) -> Result<(Url, Vec<u8>), EngineError> {
+        guard(job, url)?;
+        let mut tries = 0;
+        loop {
+            let r = tokio::select! {
+                _ = stop.cancelled() => return Err(EngineError::Stopped),
+                r = self.try_small(job, url, max) => r,
+            };
+            if let Some(v) = self.settle(r, &mut tries, stop).await? {
+                return Ok(v);
+            }
+        }
+    }
+
+    async fn try_small(&self, job: &ApprovedJob, url: &Url, max: usize) -> Result<(Url, Vec<u8>), EngineError> {
         let r = self.client(job).get(url.clone()).send().await?;
         http::check_status(&r)?;
         let from = r.url().clone();
@@ -134,6 +153,90 @@ impl HttpEngine {
             }
         }
         Ok((from, body))
+    }
+
+    /// Fetches one media segment. The file appears at `to` only when complete.
+    /// `received` gets a negative number when a failed try is thrown away.
+    pub async fn fetch_segment(
+        &self,
+        job: &ApprovedJob,
+        url: &Url,
+        range: Option<(u64, u64)>,
+        to: &Path,
+        stop: &CancellationToken,
+        received: &(dyn Fn(i64) + Send + Sync),
+    ) -> Result<(), EngineError> {
+        guard(job, url)?;
+        let temp = to.with_extension("new");
+        let mut tries = 0;
+        loop {
+            let mut count = 0u64;
+            let r = tokio::select! {
+                _ = stop.cancelled() => Err(EngineError::Stopped),
+                r = self.try_segment(job, url, range, &temp, received, &mut count) => r,
+            };
+            if r.is_err() {
+                received(-(count as i64));
+            }
+            if self.settle(r, &mut tries, stop).await?.is_some() {
+                return Ok(tokio::fs::rename(&temp, to).await?);
+            }
+        }
+    }
+
+    async fn try_segment(
+        &self,
+        job: &ApprovedJob,
+        url: &Url,
+        range: Option<(u64, u64)>,
+        temp: &Path,
+        received: &(dyn Fn(i64) + Send + Sync),
+        count: &mut u64,
+    ) -> Result<(), EngineError> {
+        let mut b = self.client(job).get(url.clone()).header(header::ACCEPT_ENCODING, "identity");
+        if let Some((from, len)) = range {
+            let last = from.checked_add(len).and_then(|e| e.checked_sub(1)).ok_or(EngineError::BadRange)?;
+            b = b.header(header::RANGE, format!("bytes={from}-{last}"));
+        }
+        let r = b.send().await?;
+        http::check_status(&r)?;
+        if let Some((from, len)) = range
+            && http::content_range(r.headers()).map(|(a, b, _)| (a, b + 1 - a.min(b))) != Some((from, len))
+        {
+            return Err(EngineError::BadRange);
+        }
+        let mut file = BufWriter::new(File::create(temp).await?);
+        let mut stream = r.bytes_stream();
+        while let Some(block) = stream.next().await {
+            let block = block?;
+            self.limiter.take(block.len()).await;
+            file.write_all(&block).await?;
+            *count += block.len() as u64;
+            received(block.len() as i64);
+        }
+        if range.is_some_and(|(_, len)| len != *count) {
+            return Err(EngineError::Incomplete);
+        }
+        file.flush().await?;
+        Ok(file.get_ref().sync_data().await?)
+    }
+
+    /// Passes a result on, or waits and returns `None` when it is worth
+    /// another try.
+    async fn settle<T>(
+        &self,
+        r: Result<T, EngineError>,
+        tries: &mut u32,
+        stop: &CancellationToken,
+    ) -> Result<Option<T>, EngineError> {
+        match r {
+            Err(e) if e.is_retryable() && *tries < self.tuning.retries => {
+                self.wait(&e, *tries, stop).await?;
+                *tries += 1;
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
     }
 
     /// Downloads into `part_file`. On success the file is complete and on disk.
@@ -188,12 +291,8 @@ impl HttpEngine {
                 _ = req.stop.cancelled() => return Err(EngineError::Stopped),
                 r = http::probe(client, req.job.url()) => r,
             };
-            match r {
-                Err(e) if e.is_retryable() && tries < self.tuning.retries => {
-                    self.wait(&e, tries, &req.stop).await?;
-                    tries += 1;
-                }
-                other => return other,
+            if let Some(v) = self.settle(r, &mut tries, &req.stop).await? {
+                return Ok(v);
             }
         }
     }
@@ -393,6 +492,18 @@ impl HttpEngine {
             }
         }
     }
+}
+
+/// Playlists can name any address, so each one is checked like a typed link.
+/// Names are checked again after DNS lookup.
+fn guard(job: &ApprovedJob, url: &Url) -> Result<(), EngineError> {
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(EngineError::BadRedirect);
+    }
+    if !job.allow_private() && is_private_host(url) {
+        return Err(EngineError::PrivateAddress);
+    }
+    Ok(())
 }
 
 async fn save(out: &mut BufWriter<&mut File>, s: &Shared, part: &mut Part, written: u64) -> Result<(), EngineError> {

@@ -2,6 +2,7 @@
 //! browser link both use this type, so the same rules apply to each of them.
 
 pub mod categories;
+mod media;
 pub mod schedule;
 
 use serde::{Deserialize, Serialize};
@@ -33,10 +34,19 @@ pub struct Settings {
     pub speed_limit_bps: u64,
     pub blocked_hosts: Vec<String>,
     pub verify_library: bool,
+    /// Highest video height to choose for streams. `None` takes the best.
+    pub max_height: Option<u64>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { max_active: 3, connections: 4, speed_limit_bps: 0, blocked_hosts: vec![], verify_library: true }
+        Self {
+            max_active: 3,
+            connections: 4,
+            speed_limit_bps: 0,
+            blocked_hosts: vec![],
+            verify_library: true,
+            max_height: None,
+        }
     }
 }
 impl Settings {
@@ -115,10 +125,27 @@ pub enum ServiceError {
     Engine(#[from] EngineError),
     #[error("this download no longer exists")]
     NotFound,
+    #[error("{0}")]
+    Refused(udm_media::Refusal),
+    #[error("this media has separate sound and video, so FFmpeg is needed to join them")]
+    FfmpegMissing,
+    #[error("FFmpeg could not join the sound and video: {0}")]
+    Ffmpeg(String),
     #[error("this action is not possible right now")]
     WrongState,
     #[error("{0}")]
     Invalid(String),
+}
+impl ServiceError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Engine(e) => e.code(),
+            Self::Refused(r) => r.reason.code(),
+            Self::FfmpegMissing => "ffmpeg_missing",
+            Self::Ffmpeg(_) => "ffmpeg_failed",
+            _ => "internal_error",
+        }
+    }
 }
 type Result<T> = std::result::Result<T, ServiceError>;
 
@@ -208,12 +235,14 @@ impl Service {
         let id = DownloadId::new();
         let origin = origin(&c.url);
         let verdict = match policy::approve(id, &c, &self.context(o.private_address_confirmed)) {
-            Ok(_) if c.kind != DownloadKind::File => Verdict::refused(policy::Reason::UnsupportedFormat),
             Ok(job) => {
                 let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name);
-                let name = guess.unwrap_or_else(|| {
+                let mut name = guess.unwrap_or_else(|| {
                     names::safe_file_name(job.url().path_segments().and_then(|mut s| s.next_back()).unwrap_or_default())
                 });
+                if c.kind != DownloadKind::File {
+                    name = media::video_name(&name, "mp4");
+                }
                 let mut store = self.store();
                 let rules = store.category_rules()?;
                 let category = categories::find(&rules, &name, job.url().host_str().unwrap_or_default());
@@ -419,6 +448,10 @@ impl Service {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(EngineError::from(e).into()),
                 _ => {}
             }
+            match std::fs::remove_dir_all(media::folder(&d)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(EngineError::from(e).into()),
+                _ => {}
+            }
             store.clear_parts(id)?;
         }
         Ok(())
@@ -505,13 +538,7 @@ impl Service {
                     Err(ServiceError::Engine(EngineError::Stopped)) => {
                         store.transition(id, &[Running], *after_stop.lock().unwrap(), None)
                     }
-                    Err(e) => {
-                        let code = match e {
-                            ServiceError::Engine(e) => e.code(),
-                            _ => "internal_error",
-                        };
-                        store.transition(id, &[Running, Processing], Failed, Some((code, &e.to_string())))
-                    }
+                    Err(e) => store.transition(id, &[Running, Processing], Failed, Some((e.code(), &e.to_string()))),
                 }
             };
             if let Err(e) = saved {
@@ -539,6 +566,9 @@ impl Service {
         };
         let job = policy::approve(id, &c, &self.context(d.private_ok)).map_err(|v| ServiceError::Invalid(v.message))?;
         tokio::fs::create_dir_all(&d.folder).await.map_err(EngineError::from)?;
+        if d.kind != DownloadKind::File {
+            return self.download_media(d, job, stop, counter).await;
+        }
         counter.received.store(d.durable, Ordering::Relaxed);
         if let Some(t) = d.total {
             counter.total.store(t, Ordering::Relaxed);
@@ -553,7 +583,10 @@ impl Service {
             Request { job, part_file: part_file.clone(), saved, connections: self.settings().connections, stop };
         let observer = Arc::new(Recorder { service: self.clone(), id, counter });
         self.0.engine.run(request, observer).await?;
+        self.finish(id, part_file).await
+    }
 
+    async fn finish(&self, id: DownloadId, part_file: PathBuf) -> Result<()> {
         let d = {
             let mut store = self.store();
             store.transition(id, &[DownloadState::Running], DownloadState::Processing, None)?;

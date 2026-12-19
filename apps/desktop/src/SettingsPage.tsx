@@ -29,6 +29,8 @@ export function SettingsPage({ run }: { run: Run }) {
         <label>Downloads at the same time<input type="number" min={1} max={10} required value={s.maxActive} onChange={(e) => setS({ ...s, maxActive: e.target.valueAsNumber || 1 })} /></label>
         <label>Connections for each download<input type="number" min={1} max={8} required value={s.connections} onChange={(e) => setS({ ...s, connections: e.target.valueAsNumber || 1 })} /></label>
         <label>Speed limit in kB/s (0 for none)<input type="number" min={0} required value={s.speedLimitBps / 1000} onChange={(e) => setS({ ...s, speedLimitBps: Math.round((e.target.valueAsNumber || 0) * 1000) })} /></label>
+        <label>Video quality<select value={s.maxHeight ?? ""} onChange={(e) => setS({ ...s, maxHeight: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">Best available</option>{[2160, 1440, 1080, 720, 480].map((h) => <option key={h} value={h}>Up to {h}p</option>)}</select></label>
         <label>Blocked sites, one on each line<textarea rows={3} value={s.blockedHosts.join("\n")} onChange={(e) => setS({ ...s, blockedHosts: e.target.value.split("\n") })} /></label>
         <button className="primary">Save</button>
       </form>

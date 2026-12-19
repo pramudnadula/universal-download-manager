@@ -13,7 +13,7 @@ export interface Progress { id: string; received: number; total: number | null; 
 export interface Verdict { decision: "allowed" | "needs_confirmation" | "refused"; reason: string; message: string }
 export type Added = { result: "accepted"; id: string } | { result: "not_allowed"; verdict: Verdict };
 export interface Settings {
-  maxActive: number; connections: number; speedLimitBps: number; blockedHosts: string[]; verifyLibrary: boolean;
+  maxActive: number; connections: number; speedLimitBps: number; blockedHosts: string[]; verifyLibrary: boolean; maxHeight: number | null;
 }
 export interface Destination { id: number; label: string; path: string; isDefault: boolean }
 export interface LibraryItem {

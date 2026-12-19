@@ -35,6 +35,9 @@ const ERRORS: Record<string, string> = {
   drm_protected: "This media is protected by DRM and cannot be downloaded.",
   encrypted_stream: "This stream is encrypted and cannot be downloaded.",
   live_stream: "This is a live stream. Only finished media is supported.",
+  ffmpeg_missing: "This media has separate sound and video. Install FFmpeg, then try again.",
+  ffmpeg_failed: "FFmpeg could not join the sound and video.",
+  unsupported_format: "This type of stream is not supported.",
   unrecognised_manifest: "The app could not confirm that this stream is unprotected.",
 };
 export const errorText = (d: Pick<Download, "errorCode" | "errorDetail">) =>
