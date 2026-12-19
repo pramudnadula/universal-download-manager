@@ -137,3 +137,17 @@ fn browser_registration_names_only_our_extension() {
         assert!(!b.is_connected(home.path(), &host));
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn brave_on_a_mac_uses_the_folder_it_really_reads() {
+    use udm_link::register::{self, Browser};
+    let home = tempfile::tempdir().unwrap();
+    let host = home.path().join("udm-host");
+    std::fs::write(&host, "").unwrap();
+    let p = register::connect(Browser::Brave, home.path(), &host).unwrap();
+    assert!(p.ends_with("Google/Chrome/NativeMessagingHosts/org.udm.host.json"));
+    assert!(Browser::Chrome.is_connected(home.path(), &host));
+    register::disconnect(Browser::Chrome, home.path()).unwrap();
+    assert!(!Browser::Brave.is_connected(home.path(), &host));
+}

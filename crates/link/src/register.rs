@@ -61,12 +61,21 @@ impl Browser {
     }
 
     fn manifest_path(self, home: &Path) -> Option<PathBuf> {
+        if self.shares_chrome_folder() {
+            return Self::Chrome.manifest_path(home);
+        }
         let folder = if self == Self::Firefox && cfg!(target_os = "linux") {
             "native-messaging-hosts"
         } else {
             "NativeMessagingHosts"
         };
         Some(self.profile_root(home)?.join(folder).join(format!("{HOST_NAME}.json")))
+    }
+
+    /// Brave on a Mac looks for host programs only in Chrome's folder, so both
+    /// are connected and disconnected together. Checked with Brave 157.
+    pub fn shares_chrome_folder(self) -> bool {
+        cfg!(target_os = "macos") && self == Self::Brave
     }
 
     pub fn is_installed(self, home: &Path) -> bool {
