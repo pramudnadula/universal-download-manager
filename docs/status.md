@@ -13,6 +13,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   and library in the packaged debug app.
 - The extension in Brave 157 with a temporary profile: connection, approval in
   the app, finding a video on a page, and the app's answer.
+  Adding a download from the extension was tested only with automated tests.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.
 
@@ -21,6 +22,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Windows and Linux. The browser connection is not written for Windows.
 - Chrome, Edge and Firefox with the real extension.
 - Joining separate sound and video, which needs FFmpeg.
+- The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
 
 ## Not built
