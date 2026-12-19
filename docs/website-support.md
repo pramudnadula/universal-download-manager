@@ -20,8 +20,8 @@ video. Several give the **owner** a way to get their own files.
 | Facebook | [Automated access][meta] is allowed only through Meta's APIs or with written permission. | The [API][fb-video] gives a file link for videos the signed-in person or page has permission to read. |
 | Instagram | Same Meta rule. | The [API][ig] covers professional accounts. The file link is left out for licensed music and some other cases. |
 | TikTok | The [terms][tt-terms] forbid extracting content with automated tools without approval. | None found. The [API][tt-api] gives a title, cover and player link, but no file. |
-| X (Twitter) | The [terms][x-terms] forbid scraping and allow access only through its published interfaces. | The [API][x-api] returns MP4 links. Whether its rules let users keep the files was **not confirmed**. |
-| Twitch | The text of the terms about downloading was **not confirmed**. | An official [clip download service][tw], for the broadcaster or their editors. |
+| X (Twitter) | The [terms][x-terms] forbid scraping and allow access only through its published interfaces. | The [API][x-api] returns MP4 links. Whether its rules let users keep the files was **not confirmed**. X's [help page][x-help] says that Premium members can download some videos in X. We read that page only through a search engine, because it refused our request. |
+| Twitch | The [terms][tw-terms] forbid downloading, except where Twitch expressly permits it. | An official [clip download service][tw], for the broadcaster or their editors. |
 | Reddit | The [user agreement][rd-terms] forbids collecting data without permission, and the [API terms][rd-api] allow copying only to show posts in an app. | None found. |
 
 The Chrome Web Store names "facilitating download of YouTube videos" as a
@@ -38,8 +38,9 @@ These official services answered a single test request without a key:
 | Dailymotion | Yes | Yes | No |
 | TikTok | Answered, but gave no title for the test video | No | No |
 | X | Author only | No | No |
-| Reddit | Blocked the request | | |
-| Facebook, Instagram, Twitch | Not tried | | |
+| Facebook, Instagram | No. Open without an account [since June 2026][fb-open], but they name no title or author and answered the same for a video that does not exist. Not used. | No | No |
+| Reddit | Yes, but we could not read its rules for this. Not used. | No | No |
+| Twitch | None found without an account | | |
 
 ## What the app does today
 
@@ -54,9 +55,12 @@ which way of downloading the website allows. The download policy then decides.
   Vimeo's own Download button or YouTube Studio, may be taken over by the app.
 - **The video button** does not appear for these websites, and their links are not
   checked in advance.
-- **Panel:** the extension shows one of four answers: media found, not allowed
-  (with the official page if there is one), protected by DRM, or not found. Title,
-  picture and length appear where the website gives them.
+- **Panel:** for these websites the extension shows four separate facts: whether a
+  video is on the page, where its details come from, whether the app can download
+  it, and the website's own way to get the file. Title, picture and length appear
+  where the website gives them. DRM is also noticed from the player itself.
+- **Looking at the page** starts only after a click on "Find media on this page".
+  On these websites it counts the players and reads no media links.
 - **Privacy:** the extension sends a page's link to the app, and the app asks the
   website's official service, only after a click on "Find media on this page" or
   Download. The video's id is sent without tracking details.
@@ -72,8 +76,7 @@ that `apps/extension/lib/sites.json` matches.
 | --- | --- |
 | HLS and DASH qualities, DRM refusal | Done and tested |
 | HLS with AES-128 | Refused. The app cannot tell whether the use of a key is authorised, so this should stay. |
-| Choice of sound track and subtitles | Missing. The default sound track is used. |
-| Codec and format choice | Missing |
+| Choice of sound track, subtitles and format | Done and tested |
 | Private addresses, DNS rebinding, redirects | Blocked: addresses are checked in the link, after the DNS lookup and on every redirect |
 | Fake messages from web pages | Checked: only real clicks count, and the extension must be approved in the app |
 | Limits on untrusted lists | Size and segment limits exist |
@@ -85,7 +88,8 @@ that `apps/extension/lib/sites.json` matches.
 
 ## Plan
 
-**Step 1: modules and honest answers.** Done, as described above.
+**Step 1: modules and honest answers.** Done, as described above, and checked on the
+real websites as listed below.
 
 **Step 2: your own videos.** One website at a time. Each needs a developer
 registration and the user's sign-in, with the key kept in the system's password
@@ -96,28 +100,35 @@ store.
 3. Facebook and Instagram: your own pages and professional accounts.
 4. Dailymotion: only for partners with the paid feature.
 
-**Step 3: streams.** Sound track, subtitle and format choice for any ordinary
-website that offers unprotected HLS or DASH.
+**Step 3: streams.** Done: sound track, subtitle and format choice for any ordinary
+website that offers unprotected HLS or DASH. Tested on a local website.
 
 Each module gets tests with saved sample answers and a local test site. A website
 counts as supported only after a real download of content we own.
 
 ## Compatibility
 
-"Tested" means tested by us: links with automated tests, details with one real
-video.
+Links have automated tests. The other columns were checked on one public page of
+each real website on 19 December 2026, without an account. "Extension" means the real
+extension in hidden Chrome (`npm --prefix apps/extension run check:websites`). "By
+hand" means that we looked for the same kind of player in an ordinary browser,
+without the extension, because the website turns away hidden browsers.
 
-| Website | Links recognised | Title and picture | Authorised download | Status |
+| Website | Video found on the page | Details | Download in this app | The website's own way |
 | --- | --- | --- | --- | --- |
-| YouTube | Tested | Tested | Own uploads, on YouTube only | Not supported |
-| Dailymotion | Tested | Tested | Partners only | Not supported |
-| Vimeo | Tested | Tested | Own videos, through the API | Not supported, best first candidate |
-| Facebook | Tested | Needs an account | Own videos, through the API | Not supported |
-| Instagram | Tested | Needs an account | Own professional account, through the API | Not supported |
-| TikTok | Tested | Built, not confirmed | None found | Not supported |
-| X | Tested | Author only, not confirmed in the app | Not confirmed | Not supported |
-| Twitch | Tested | Not built | Own clips, through the API | Not supported |
-| Reddit | Tested | Not built, its service refused us | None found | Not supported |
+| YouTube | Yes, extension | Title, author, picture | Not allowed | Own uploads, in YouTube Studio |
+| Dailymotion | By hand: a player in a frame. In hidden Chrome the player did not load. | Title, author, length, picture | Not allowed | Partners, own videos |
+| Vimeo | By hand | Title, author, length, picture | Not allowed. Own videos are the best first candidate. | Download button, if the owner allows it |
+| Facebook | Yes, extension | Only the page's own title | Not allowed | Accounts you manage |
+| Instagram | Yes, extension | None | Not allowed | Professional accounts you manage |
+| TikTok | Yes, extension | Answered without a title | Not allowed | None found |
+| X | By hand | Author only | Not confirmed, so refused | X Premium, for some videos |
+| Twitch | Yes, extension, on a channel | None for a channel | Not allowed | Channel owner and editors |
+| Reddit | **Not checked.** It refused us. | Not used | Not allowed | None found |
+| Netflix | Yes, extension, trailers on the title page | None | Protected by DRM | The service's own app |
+
+No website in this table is supported for downloads. Prime Video and Disney+ have the
+same rules as Netflix in the app, but their pages were not checked.
 
 [yt-terms]: https://www.youtube.com/static?template=terms
 [yt-api]: https://developers.google.com/youtube/terms/developer-policies
@@ -133,6 +144,9 @@ video.
 [tt-api]: https://developers.tiktok.com/docs/en/tiktok-api-v2-video-object
 [x-terms]: https://x.com/en/tos
 [x-api]: https://docs.x.com/x-api/fundamentals/data-dictionary
+[x-help]: https://help.x.com/en/using-x/x-videos
+[tw-terms]: https://legal.twitch.com/en/legal/terms-of-service/
+[fb-open]: https://developers.facebook.com/blog/post/2026/06/15/tokenless-access-to-meta-oembed-apis/
 [tw]: https://discuss.dev.twitch.com/t/get-clips-download-twitch-api-endpoint-now-available-in-open-beta/64334
 [rd-terms]: https://redditinc.com/policies/user-agreement
 [rd-api]: https://redditinc.com/policies/data-api-terms

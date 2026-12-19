@@ -1,7 +1,7 @@
 # Plan: media detection and the download panel
 
-Written on 19 December 2026 and approved the same day. **Phases 1 to 3 are
-done.** The other phases have not started. The gaps below describe the code before phase 1.
+Written on 19 December 2026 and approved the same day. **Phases 1 to 3 and
+the first part of phase 4 are done.** The rest has not started. The gaps below describe the code before phase 1.
 
 ## Goal
 
@@ -185,6 +185,11 @@ quality with each sound track, and compares resolution, length, codec and tone.
   Vimeo account, a paid plan and an app registration, so it has its own approval.
 - **Done when** each result is checked on the real website, and Vimeo has completed a
   real download of a video you own.
+
+**Result of the first part:** done. Each website shows separate facts, and the
+[table](website-support.md#compatibility) says how each was checked. Vimeo, X and
+Dailymotion could be checked only partly, and Reddit not at all. Your own Vimeo
+videos have not started.
 
 ### Phase 5: Edge, Firefox and final checks
 

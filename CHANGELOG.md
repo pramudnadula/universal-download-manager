@@ -2,6 +2,11 @@
 
 ## Not released yet
 
+- New: for websites such as YouTube and Vimeo, the extension shows separate facts:
+  whether a video is on the page, where its details come from, whether the app can
+  save it, and the website's own way to get the file.
+- Fixed: the extension said "download not allowed" on pages without any video.
+- Fixed: Netflix links with a country code are recognised.
 - New: "Download this video" opens a panel with the picture, title and a table of
   formats, qualities and sizes. It also shows the progress of the download. It
   stays clear of the player's own controls and works in small players, dialogs

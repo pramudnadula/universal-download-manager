@@ -38,6 +38,9 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - The panel in the extension, in hidden Chrome: YouTube and an embedded Vimeo
   player with their real titles, DRM, media found, not supported, and the report
   form, which was opened but never sent. The pages themselves were local copies.
+- The separate facts for known websites, with the real extension on real pages of
+  YouTube, Dailymotion, Facebook, Instagram, TikTok, Twitch and Netflix in hidden
+  Chrome. See [website support](website-support.md#compatibility) for each result.
 - The refusal with title, picture and official page in the app's window, with
   stand-in answers from the app.
 - Finding media, in hidden Chrome with the real extension and a local test site
@@ -76,6 +79,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - The browser's own question when the download button is turned on, and the
   button on real video sites. Players that hide their links are not found.
 - The button together with the app's window, in a browser that people use.
+- The extension on Reddit, and on Vimeo and X beyond what the table says.
 - Options of real websites, and video or sound formats other than those above.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
