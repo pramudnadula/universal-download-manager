@@ -15,7 +15,8 @@ and what is missing.
 - Finds media on a page and takes links from your browser, after you allow the
   extension in the app.
 - Can show a download button on videos, if you turn it on in the extension.
-- Lets you choose a quality, such as 1080p or 720p, when a stream offers several.
+- Lets you choose quality, sound track, only the sound, and subtitles, when a
+  stream offers them.
 - Explains why a video from YouTube, Vimeo, Facebook and similar sites cannot be
   saved, and links to the official way where there is one.
 - Shows everything you downloaded in a searchable library.
@@ -65,8 +66,11 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 **Show a download button on videos**. Your browser asks you to let the extension
 read the websites you visit. The extension uses this to notice videos and the
 type and size of media files. It keeps these links in the browser's memory until
-you close the tab, never on disk, and not for private windows. It sends a link to
-the app only when you click it. Turning the option off removes the permission.
+you close the tab, never on disk, and not for private windows. When you choose a
+download, it sends that link, the title and the website's name to the app. If the
+page later loads a newer link to the same video, it sends that too, so an expired
+download can continue. Nothing else is sent. Turning the option off removes the
+permission.
 
 ## Build it yourself
 

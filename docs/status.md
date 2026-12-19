@@ -42,7 +42,19 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   exactly the right media, once, and nothing else in between. Run it with
   `npm --prefix apps/extension run test:browser`. It needs Chrome, FFmpeg, OpenSSL
   and Rust on a Mac.
-- Choosing a quality in the app's window, with stand-in answers from the app.
+- The options of a stream: HLS with separate and joined sound, in MP4 and TS
+  pieces, and DASH in MP4 and WebM. Every listed quality, sound track and
+  sound-only option was downloaded from a local test server, and FFmpeg confirmed
+  its resolution, length, codec and sound. Subtitles are saved as a `.vtt` file
+  (automated tests with generated H.264, VP8, AAC and Opus samples).
+- Names from titles, the question about duplicates, sending only the website's
+  origin, and continuing a failed download with a newer link (automated tests).
+- The extension sending the chosen option and title, the second question for a
+  duplicate, and passing on a newer link by itself, in hidden Chrome. The test
+  supplied the app's answers, because the app refuses local addresses from the
+  extension. The fallback for an older app was tested with a stand-in app.
+- Choosing quality, sound and subtitles in the app's window, with stand-in answers
+  from the app.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.
 
@@ -58,7 +70,8 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Edge and Firefox with the real extension. The Firefox version was only built.
 - The browser's own question when the download button is turned on, and the
   button on real video sites. Players that hide their links are not found.
-- Joining WebM tracks, and other video or sound formats.
+- Saving a video from the button in a page to a finished file in one run.
+- Options of real websites, and video or sound formats other than those above.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
 

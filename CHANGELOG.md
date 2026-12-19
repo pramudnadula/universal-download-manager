@@ -6,7 +6,19 @@
   the extension, because it needs permission to read the websites you visit.
 - With the button on, the extension also finds players that come from another
   site, and links it missed before on long pages.
-- New: choose a quality, such as 1080p or 720p, in the extension or the app.
+- New: choose what to save from a stream, in the extension or the app: quality,
+  sound track, only the sound, and subtitles. Format, codec and size are shown when
+  the stream states them.
+- New: videos get their name from the title on the page.
+- New: the app asks before it adds the same video a second time.
+- New: when a link expires, the download continues with the newer link that the
+  page loads. This works while the browser stays open, for videos you sent to the
+  app from the extension.
+- Changed: the app tells a server which website a video was on, as browsers do. It
+  sends only the website's name, never the page.
+- Fixed: WebM videos saved from a stream now say how long they are, if FFmpeg is
+  installed.
+- Fixed: a name such as ". .film" could make a hidden file.
 - New: a panel shows what was found on a page, with title, picture and length
   where possible, and says why a video cannot be saved.
 - Changed: the app no longer downloads videos from YouTube, Dailymotion, Vimeo,

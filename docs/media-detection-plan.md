@@ -1,7 +1,7 @@
 # Plan: media detection and the download panel
 
-Written on 19 December 2026 and approved the same day. **Phase 1 is done.** The
-other phases have not started. The gaps below describe the code before phase 1.
+Written on 19 December 2026 and approved the same day. **Phases 1 and 2 are
+done.** The other phases have not started. The gaps below describe the code before phase 1.
 
 ## Goal
 
@@ -133,6 +133,25 @@ Each phase ends with tests, a build to try, and local commits.
   link or cookies.
 - **Done when** each listed option downloads, and FFmpeg confirms its resolution,
   length and sound. Fixes gaps 6 to 10.
+
+**Result:** done. How it works:
+
+- The app reads every list inside a stream before it shows an option. A list that
+  is gone is left out. If one list is protected, the whole stream is refused.
+- The list and the download use the same code, so they cannot disagree. The choice
+  is kept with the download and also used after a restart.
+- A size is exact only if the stream names the bytes of every piece. Otherwise it
+  is an estimate and marked "about". Nothing is shown for what a stream does not say.
+- Options that need FFmpeg are left out when it is missing, and the app says so.
+- An older extension gets version 1 answers. With an older app, the extension
+  falls back to version 1 and offers heights only.
+- A newer link is accepted only from the extension that added the download, only
+  for the same media, and only until the download is finished. The extension keeps
+  the sent links in memory, so this ends when the browser closes.
+- The website's origin is not sent from a secure page to an insecure address.
+
+The test builds six streams and a file with FFmpeg, downloads every option,
+quality with each sound track, and compares resolution, length, codec and tone.
 
 ### Phase 3: the button and table
 
