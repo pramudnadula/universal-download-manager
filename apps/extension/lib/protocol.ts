@@ -23,7 +23,10 @@ export interface Choice {
 export interface Options { videos: Choice[]; sounds: Choice[]; subtitles: Choice[]; ffmpegMissing: boolean }
 /** What the user chose. Sound without a video means: only the sound. */
 export interface Pick { maxHeight?: number; video?: string; sound?: string; subtitle?: string }
+/** A download that the extension sent to the app. */
+export interface Status { id: string; state: string; received: number; total?: number; name?: string; errorCode?: string }
 export type Reply =
+  | { type: "status"; status: Status }
   | { type: "options"; options: Options }
   | { type: "duplicate"; id: string; name: string; finished: boolean }
   | { type: "renewed"; used: boolean }
@@ -82,6 +85,11 @@ export function parseReply(raw: unknown, requestId: string): Reply {
   }
   if (r.type === "duplicate" && typeof r.id === "string" && typeof r.name === "string" && typeof r.finished === "boolean")
     return { type: "duplicate", id: r.id, name: r.name, finished: r.finished };
+  if (r.type === "status" && typeof r.id === "string" && typeof r.state === "string" && typeof r.received === "number" && r.received >= 0)
+    return { type: "status", status: {
+      id: r.id, state: r.state, received: r.received, total: typeof r.total === "number" && r.total > 0 ? r.total : undefined,
+      name: typeof r.name === "string" ? r.name : undefined, errorCode: typeof r.errorCode === "string" ? r.errorCode : undefined,
+    } };
   if (r.type === "renewed" && typeof r.used === "boolean") return { type: "renewed", used: r.used };
   if (r.type === "site") return { type: "site", site: parseSite(r.site) };
   const v = r.verdict as Record<string, unknown> | undefined;
@@ -94,7 +102,7 @@ export function describe(r: Reply): string {
   if (r.type === "accepted") return "Added to the app.";
   if (r.type === "ready") return r.approved ? "Connected to the app." : "Approve this extension in the app.";
   if (r.type === "duplicate") return r.finished ? `The app already saved this as \u201c${r.name}\u201d.` : `\u201c${r.name}\u201d is already on the app's list.`;
-  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed") return "";
+  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed" || r.type === "status") return "";
   if (r.type === "verdict")
     return r.decision === "needs_confirmation" ? `${r.message} Add the link in the app to confirm.` : r.message;
   switch (r.code) {
@@ -166,11 +174,37 @@ export function bytes(n: number): string {
   if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} kB`;
   return n < 1e9 ? `${n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
 }
+/** Says how far a download is. `speed` is in bytes per second. */
+export function progressText(s: Status, speed = 0): string {
+  switch (s.state) {
+    case "running": {
+      const part = s.total ? `${Math.min(99, Math.floor(s.received / s.total * 100))}%` : s.received ? bytes(s.received) : "Connecting";
+      return speed > 0 ? `${part} \u00b7 ${bytes(speed)}/s` : part;
+    }
+    case "processing": return "Finishing";
+    case "completed": return "Saved";
+    case "paused": return "Paused in the app";
+    case "cancelled": return "Cancelled in the app";
+    case "failed": return FAILED[s.errorCode ?? ""] ?? "The download failed. The app shows the reason.";
+    default: return "Waiting in the app";
+  }
+}
+const FAILED: Record<string, string> = {
+  forbidden: "The site refused access. The link may have expired.", expired_link: "The link no longer works. Reload the page.",
+  login_or_paywall: "The site requires you to sign in or pay.", drm_protected: "This video is protected by DRM.",
+  encrypted_stream: "This stream is encrypted, so it cannot be saved.", live_stream: "This is a live stream. Only finished videos can be saved.",
+  network: "The connection failed. Check your internet connection.", disk_full: "The disk is full.",
+  ffmpeg_missing: "This video has separate sound and picture. Install FFmpeg, then try again.",
+};
+export function qualityText(c: Choice, sound = false): string {
+  if (sound) return ["Sound only", trackText(c)].filter(Boolean).join(" \u00b7 ");
+  return c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Original";
+}
+export const sizeText = (c: Choice) => (c.size ? `${c.exact ? "" : "about "}${bytes(c.size)}` : "Unknown");
 /** Only what is known, such as "1080p50 \u00b7 MP4 \u00b7 H.264 \u00b7 about 45 MB". */
 export function optionText(c: Choice, sound = false): string {
-  const main = sound ? "Sound only" : c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Video";
-  const size = c.size && `${c.exact ? "" : "about "}${bytes(c.size)}`;
-  return [main, sound && trackText(c), c.format.toUpperCase(), c.codec, size].filter(Boolean).join(" \u00b7 ");
+  const size = c.size && sizeText(c);
+  return [qualityText(c, sound), c.format.toUpperCase(), c.codec, size].filter(Boolean).join(" \u00b7 ");
 }
 export function trackText(c: Choice): string {
   let language = c.language;
@@ -179,7 +213,7 @@ export function trackText(c: Choice): string {
 }
 
 /** A request from the download button inside a page. Pages are not trusted. */
-export type Ask = { type: "known"; start: number } | { type: "options"; url: string; title?: string }
+export type Ask = { type: "known"; start: number } | { type: "options"; url: string } | { type: "page" } | { type: "progress"; id: string }
   | { type: "add"; url: string; title?: string; pick?: Pick; again: boolean };
 function parsePick(raw: unknown): Pick | undefined {
   const r = record(raw);
@@ -197,9 +231,11 @@ export function parseAsk(raw: unknown): Ask | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const r = raw as Record<string, unknown>;
   if (r.type === "known") return typeof r.start === "number" && Number.isFinite(r.start) ? { type: "known", start: r.start } : undefined;
+  if (r.type === "page") return { type: "page" };
+  if (r.type === "progress") return typeof r.id === "string" && /^[\w-]{1,64}$/.test(r.id) ? { type: "progress", id: r.id } : undefined;
   if (typeof r.url !== "string" || !isWebLink(r.url) || !URL.canParse(r.url)) return undefined;
   const title = typeof r.title === "string" ? { title: r.title } : {};
-  if (r.type === "options") return { type: "options", url: r.url, ...title };
+  if (r.type === "options") return { type: "options", url: r.url };
   if (r.type !== "add") return undefined;
   const pick = parsePick(r.pick);
   if (r.pick !== undefined && !pick) return undefined;
@@ -213,9 +249,10 @@ export function kindFor(url: string, seen: { role: string } | undefined): Candid
   return !seen && mediaLinks([url]).length ? kindOf(url) : undefined;
 }
 
+/** Websites put the number of messages before the title, such as "(3) Film". */
+export const cleanTitle = (title: string | undefined) => title?.replace(/^\(\d+\+?\)\s*/, "").replace(/\s+/g, " ").trim().slice(0, 200);
 export function candidate(url: string, page: string | undefined, encryptedMediaSeen: boolean, kind = kindOf(url), title?: string): Candidate {
-  // Websites put the number of messages before the title, such as "(3) Film".
-  const name = title?.replace(/^\(\d+\+?\)\s*/, "").replace(/\s+/g, " ").trim().slice(0, 200);
+  const name = cleanTitle(title);
   return {
     url, kind, encryptedMediaSeen, ...(name && { title: name }),
     // Only the site, so the app never learns which page was open.

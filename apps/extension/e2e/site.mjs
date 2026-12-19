@@ -25,6 +25,20 @@ export const pages = {
   "/direct-redirect": page(`add().src = "/go/v.mp4"`),
   "/formats": `${head}<video muted loop autoplay><source src="/v.webm" type="video/webm"><source src="/v.mp4" type="video/mp4"></video>`,
   "/hls": page(`hls("/a/master.m3u8")`),
+  "/film": page(`document.title = "(2) A film"; hls("/play?id=a&n=film")`),
+  "/film-dash": page(`document.title = "Another film"; dash("/d/manifest.mpd?n=film")`),
+  "/film-popup": page(`document.title = "A film for the window"; hls("/a/master.m3u8?n=popup")`),
+  "/film-b": page(`hls("/play?id=b")`),
+  "/film-full": page(`const d = document.createElement("div"); document.body.append(d); const v = add(d); hls("/b/master.m3u8?n=full", v); v.onclick = () => d.requestFullscreen()`),
+  "/film-full-part": page(`const h = document.createElement("div"); document.body.append(h); const s = h.attachShadow({ mode: "open" }), d = document.createElement("div"); s.append(d); const v = add(d); hls("/b/master.m3u8?n=part", v); v.onclick = () => d.requestFullscreen()`),
+  "/film-full-bare": page(`const v = hls("/b/master.m3u8?n=bare"); v.onclick = () => document.fullscreenElement ? document.exitFullscreen() : v.requestFullscreen()`),
+  "/slow-file": page(`document.title = "A slow film"; add().src = "/slow/v.mp4"`),
+  "/guarded": page(`document.title = "A guarded film"; add().src = "/v.mp4?Expires=4000000000&Signature=1&n=guard"`),
+  "/locked": page(`const v = add(); v.src = "/v.mp4"; await plays(v); v.removeAttribute("src"); hls("/locked/q0.m3u8", v)`),
+  "/broadcast": page(`const v = add(); v.src = "/v.mp4"; await plays(v); v.removeAttribute("src"); hls("/live/q0.m3u8", v)`),
+  "/compact": page(`const v = add(); v.style.cssText = "width:200px;height:112px"; v.src = "/v.mp4"`),
+  "/corner": page(`const v = add(); v.src = "/v.mp4"; const b = document.createElement("button"); b.textContent = "Cast"; b.style.cssText = "position:absolute;top:6px;left:330px;width:60px;height:30px"; b.onclick = () => { document.title = "cast" }; document.body.append(b)`),
+  "/dialog": page(`const d = document.createElement("dialog"); document.body.append(d); d.showModal(); add(d).src = "/v.mp4"`),
   "/titled": page(`document.title = "All films"; add(document.body, { title: "Summer by the sea" }).src = "/v.mp4"`),
   "/renewed-later": page(`hls("/a/master.m3u8?Expires=4000000000&Signature=1")`),
   "/hls-no-ending": page(`document.title = "(2) A film"; hls("/play?id=a")`),
@@ -66,13 +80,23 @@ export const pages = {
   "/video/1084537": page(`hls("https://vod.vimeocdn.com/a/master.m3u8")`),
 };
 
+/** Signatures that the website no longer accepts from the app. */
+export const refused = new Set();
+
 export async function startSite(media, key, cert) {
   const files = new Map();
   const read = (path) => { if (!files.has(path)) files.set(path, readFileSync(path)); return files.get(path); };
-  const server = createServer({ key, cert }, (q, s) => {
+  const server = createServer({ key, cert }, async (q, s) => {
     const u = new URL(q.url, `https://${q.headers.host}`);
     let path = u.pathname, type = TYPES[path.split(".").pop()];
     const answer = (status, headers, body) => { s.writeHead(status, { "access-control-allow-origin": "*", ...headers }); s.end(body); };
+    if (refused.has(u.searchParams.get("Signature")) && q.headers["user-agent"]?.startsWith("Universal")) return answer(403, {}, "");
+    if (/^\/(locked|live)\//.test(path)) {
+      const text = read(`${media}/a/q0.m3u8`).toString().replace(/^(q0\d*\.ts)$/gm, "/a/$1");
+      return answer(200, { "content-type": TYPES.m3u8 }, path.startsWith("/live") ? text.replace("#EXT-X-ENDLIST", "").replace("#EXT-X-PLAYLIST-TYPE:VOD", "") : text.replace("#EXTINF", '#EXT-X-KEY:METHOD=AES-128,URI="/key"\n#EXTINF'));
+    }
+    const slow = path.startsWith("/slow/");
+    if (slow) path = path.slice(5);
     if (pages[path]) return answer(200, { "content-type": "text/html" }, pages[path]);
     if (library[path]) return answer(200, { "content-type": "text/javascript" }, read(library[path]));
     if (path.startsWith("/go/")) return answer(302, { location: `https://media.test/${path.slice(4)}?once=1` });
@@ -88,6 +112,12 @@ export async function startSite(media, key, cert) {
     let body;
     try { if (path.includes("..")) throw 0; body = read(media + path); } catch { return answer(404, {}, ""); }
     const r = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? "");
+    if (slow && q.headers["user-agent"]?.startsWith("Universal") && !(r && r[2] === "0")) {
+      s.writeHead(200, { "content-type": type, "content-length": body.length });
+      const step = Math.ceil(body.length / 30);
+      for (let at = 0; at < body.length && !s.destroyed; at += step) { s.write(body.subarray(at, at + step)); await new Promise((r) => setTimeout(r, 120)); }
+      return s.end();
+    }
     if (!r) return answer(200, { "content-type": type ?? "application/octet-stream", "content-length": body.length, "accept-ranges": "bytes" }, body);
     const from = Number(r[1]), to = r[2] ? Math.min(Number(r[2]), body.length - 1) : body.length - 1;
     answer(206, { "content-type": type ?? "application/octet-stream", "content-range": `bytes ${from}-${to}/${body.length}`, "accept-ranges": "bytes" }, body.subarray(from, to + 1));

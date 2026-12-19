@@ -38,11 +38,44 @@ export async function options(candidate: Candidate): Promise<Reply> {
   const old = await ask(1, { type: "inspect", candidate: plain(candidate) });
   const nothing = old.type === "error" && old.code === "bad_request";
   if (old.type !== "qualities" && !nothing) return old;
-  const heights = old.type === "qualities" ? old.heights : [];
+  // It picks the quality itself when it names none.
+  const heights: (number | undefined)[] = old.type === "qualities" && old.heights.length ? old.heights : [undefined];
   const videos = heights.map((height) => ({ id: "", height, format: "", exact: false }));
   return { type: "options", options: { videos, sounds: [], subtitles: [], ffmpegMissing: false } };
 }
 export async function propose(candidate: Candidate, pick?: Pick, again = false): Promise<Reply> {
   const r = await ask(2, { type: "propose", candidate, ...(pick && { pick }), ...(again && { again }) });
   return tooOld(r) ? ask(1, { type: "propose", candidate: plain(candidate), ...(pick?.maxHeight && { maxHeight: pick.maxHeight }) }) : r;
+}
+
+type Port = ReturnType<typeof browser.runtime.connectNative>;
+let port: Port | undefined;
+let idle: ReturnType<typeof setTimeout> | undefined;
+const waiting = new Map<string, (r: Reply) => void>();
+function closed() {
+  port = undefined;
+  for (const f of waiting.values()) f({ type: "error", code: "not_connected" });
+  waiting.clear();
+}
+function open(): Port {
+  const p = browser.runtime.connectNative(HOST);
+  p.onMessage.addListener((raw: unknown) => {
+    const id = (raw as { requestId?: unknown } | null)?.requestId;
+    if (typeof id !== "string") return;
+    waiting.get(id)?.(parseReply(raw, id));
+    waiting.delete(id);
+  });
+  p.onDisconnect.addListener(() => { void browser.runtime.lastError; if (port === p) closed(); });
+  return p;
+}
+/** How far a download is. These questions share one connection, because each
+ *  new connection starts a program. It closes when nobody asks any more. */
+export function progress(id: string): Promise<Reply> {
+  return new Promise((done) => {
+    const requestId = crypto.randomUUID();
+    waiting.set(requestId, done);
+    clearTimeout(idle);
+    idle = setTimeout(() => { const p = port; closed(); p?.disconnect(); }, 10_000);
+    try { (port ??= open()).postMessage({ v: 2, requestId, type: "status", id }); } catch { closed(); }
+  });
 }

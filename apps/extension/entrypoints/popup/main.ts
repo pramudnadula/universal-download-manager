@@ -1,13 +1,14 @@
 import { browser } from "wxt/browser";
-import { describeSite, hello, options, propose } from "../../lib/app";
+import { describeSite, hello, options, progress, propose } from "../../lib/app";
 import { allowed, isOn, WATCHING } from "../../lib/button";
-import { showLinks } from "../../lib/list";
+import { showDownloads, TABLE_STYLE } from "../../lib/list";
 import type { Offer } from "../../lib/media";
 import { scan } from "../../lib/page";
 import { showPanel, type Panel } from "../../lib/panel";
 import { candidate, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
 import { offerNewer, remember } from "../../lib/sent";
 
+document.head.append(Object.assign(document.createElement("style"), { textContent: TABLE_STYLE }));
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
 void hello().then((r) => { $("state").textContent = describe(r); });
@@ -62,14 +63,16 @@ async function find() {
   const c = (o: Offer) => candidate(o.url, tab.url, false, o.kind, o.title ?? title);
   // The page may have a newer link to something that the user already sent.
   for (const o of found.offers) void offerNewer(o.url);
-  showLinks($("links"), $("note"), found.offers, {
-    options: (o) => options(c(o)),
+  showDownloads({ list: $("links"), note: $("note"), jobs: $("jobs") }, found.offers, {
+    progress,
+    // This question comes before the user chose anything, so it has no title.
+    options: (o) => options(candidate(o.url, tab.url, false, o.kind)),
     add: async (o, pick, again) => {
       const r = await propose(c(o), pick, again);
       if (r.type === "accepted") await remember(r.id, o.url);
       return r;
     },
-  });
+  }, { names: true });
 }
 // Somebody may have turned on the button before it needed this permission.
 let missing = false;

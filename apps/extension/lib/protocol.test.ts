@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { candidate, describe, kindFor, length, mayTakeOver, mediaLinks, nothingFound, optionText, ownerOf, parseAsk, parseReply, reportLink, siteOf, sorry } from "./protocol";
+import { candidate, describe, kindFor, length, mayTakeOver, mediaLinks, nothingFound, optionText, ownerOf, progressText, parseAsk, parseReply, reportLink, siteOf, sorry } from "./protocol";
 
 test("only a matching, complete reply counts as accepted", () => {
   const ok = { v: 1, requestId: "a", type: "accepted", id: "x" };
@@ -58,6 +58,8 @@ test("a page can only ask for media that its tab loaded", () => {
   expect(parseAsk({ type: "add", url: "https://a.b/s.m3u8", title: "T", pick: { video: "v1", maxHeight: 720, other: 1 } }))
     .toEqual({ type: "add", url: "https://a.b/s.m3u8", title: "T", pick: { video: "v1", maxHeight: 720 }, again: false });
   expect(parseAsk({ type: "options", url: "https://a.b/s.mpd", extra: 1 })).toEqual({ type: "options", url: "https://a.b/s.mpd" });
+  expect(parseAsk({ type: "progress", id: "01a28f72-3cba-7623-8272-d9ae0f24580a" })).toMatchObject({ type: "progress" });
+  expect(parseAsk({ type: "progress", id: "../x" })).toBeUndefined();
   expect(parseAsk({ type: "known", start: 5 })).toEqual({ type: "known", start: 5 });
   for (const bad of [null, "add", { type: "add" }, { type: "hello", url: "https://a.b/s.mpd" }, { type: "known", start: "5" },
     { type: "add", url: "file:///a.mp4" }, ...["best", { video: 1 }, { maxHeight: -1 }, { maxHeight: "720" }, { sound: "x".repeat(101) }].map((pick) => ({ type: "add", url: "https://a.b/s.m3u8", pick }))])
@@ -88,4 +90,14 @@ test("reads options strictly and shows only what is known", () => {
   for (const bad of [null, {}, { videos: [video], sounds: [] }, { videos: [{ ...video, id: 1 }], sounds: [], subtitles: [] }])
     expect(read(bad)).toEqual({ type: "error", code: "bad_reply" });
   expect(describe({ type: "duplicate", id: "1", name: "a.mp4", finished: true })).toContain("already saved");
+});
+test("shows progress without guessing", () => {
+  const read = (more: object) => parseReply({ v: 2, requestId: "a", type: "status", id: "1", state: "running", received: 45e5, total: 1e7, ...more }, "a");
+  const r = read({});
+  if (r.type !== "status") throw new Error(r.type);
+  expect(progressText(r.status, 32e5)).toBe("45% \u00b7 3.2 MB/s");
+  expect(progressText({ ...r.status, total: undefined })).toBe("4.5 MB");
+  expect(progressText({ ...r.status, received: 1e7 })).toBe("99%");
+  expect(progressText({ ...r.status, state: "failed", errorCode: "disk_full" })).toBe("The disk is full.");
+  expect(read({ received: "5" })).toEqual({ type: "error", code: "bad_reply" });
 });

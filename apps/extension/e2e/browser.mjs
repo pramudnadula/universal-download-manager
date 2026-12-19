@@ -81,7 +81,7 @@ export async function texts(page) {
   const { root } = await page.send("DOM.getDocument", { depth: -1, pierce: true });
   const out = [];
   const walk = (n, ours) => {
-    if (ours && ["BUTTON", "P", "SPAN"].includes(n.nodeName)) {
+    if (ours && ["BUTTON", "P", "SPAN", "STRONG", "TH", "TD", "SMALL", "LABEL"].includes(n.nodeName)) {
       const text = (n.children ?? []).map((c) => c.nodeValue ?? "").join("");
       if (text) out.push({ text, id: n.backendNodeId });
     }

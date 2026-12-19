@@ -1,13 +1,13 @@
 // Tests the built extension in a real, hidden browser with the real app.
 // Needs Chrome, FFmpeg, OpenSSL and Rust. Usage: npm run test:browser [name]
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserPath, press, sleep, startBrowser, texts, until } from "./browser.mjs";
 import { makeMedia } from "./media.mjs";
-import { startSite } from "./site.mjs";
+import { refused, startSite } from "./site.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url)), ROOT = join(HERE, "../../..");
 const ID = "aooemjkbjabcelpecpheoplpogimnjgb", POPUP = `chrome-extension://${ID}/popup.html`;
@@ -16,8 +16,14 @@ if (!browserPath) throw new Error("No browser was found. Set BROWSER to its path
 
 const work = mkdtempSync(join(tmpdir(), "udm-browser-test-")), media = join(HERE, ".media");
 makeMedia(media);
-execFileSync("cargo", ["build", "-q", "-p", "udm-link", "--example", "browser_test", "--bin", "udm-host"], { cwd: ROOT, stdio: "inherit" });
-execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=site.test", "-keyout", "key.pem", "-out", "cert.pem"], { cwd: work, stdio: "ignore" });
+execFileSync("cargo", ["build", "-q", "-p", "udm-link", "--features", "test-site", "--example", "browser_test", "--bin", "udm-host"], { cwd: ROOT, stdio: "inherit" });
+// The app checks certificates as always, so the website needs a proper one.
+const openssl = (...args) => execFileSync("openssl", args, { cwd: work, stdio: "ignore" });
+writeFileSync(join(work, "ca.cnf"), "[req]\ndistinguished_name=n\nx509_extensions=e\nprompt=no\n[n]\nCN=UDM test\n[e]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n");
+writeFileSync(join(work, "site.ext"), "basicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:site.test,DNS:media.test,DNS:player.test\n");
+openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-config", "ca.cnf", "-keyout", "ca.key", "-out", "ca.pem");
+openssl("req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=site.test", "-keyout", "key.pem", "-out", "site.csr");
+openssl("x509", "-req", "-in", "site.csr", "-CA", "ca.pem", "-CAkey", "ca.key", "-set_serial", "2", "-days", "2", "-extfile", "site.ext", "-out", "cert.pem");
 const site = await startSite(media, readFileSync(join(work, "key.pem")), readFileSync(join(work, "cert.pem")));
 
 let failed = 0, passed = 0;
@@ -43,7 +49,7 @@ async function start(on) {
     writeFileSync(file, JSON.stringify(m));
   }
   writeFileSync(log, "");
-  const program = spawn(join(ROOT, "target/debug/examples/browser_test"), [app], { stdio: ["ignore", "pipe", "inherit"] });
+  const program = spawn(join(ROOT, "target/debug/examples/browser_test"), [app, `127.0.0.1:${site.port}`, join(work, "ca.pem")], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((ok, no) => { program.stdout.once("data", ok); program.once("exit", () => no(new Error("the app did not start"))); });
   const host = join(dir, "host.sh"), quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
   writeFileSync(host, `#!/bin/sh\nexport UDM_DATA_DIR=${quote(app)} UDM_LOG=${quote(log)} UDM_HOST=${quote(join(ROOT, "target/debug/udm-host"))}\nexec ${quote(process.execPath)} ${quote(join(HERE, "host.mjs"))} "$@"\n`);
@@ -59,7 +65,7 @@ async function start(on) {
     await popup.run(`chrome.storage.local.set({ button: true })`);
     if (!await until(() => popup.run(`chrome.scripting.getRegisteredContentScripts().then((r) => r.length === 1)`))) throw new Error("the button could not be turned on");
   }
-  return { ...b, popup, messages: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)), stop: async () => { await b.stop(); program.kill(); } };
+  return { ...b, popup, downloads: join(app, "downloads"), messages: () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)), stop: async () => { await b.stop(); program.kill(); } };
 }
 
 // What each player must offer, in page order. "sure" is false if the page gives
@@ -80,7 +86,11 @@ const CASES = [
   ["/expired", [[]]], ["/renewed", [["hls /a/master.m3u8?Expires=4000000600&Signature=2"]], { done: true, before: ["hls /a/master.m3u8?Expires=4000000000&Signature=1"] }],
   ["/pieces", [[]]], ["/pieces-unnamed", [[]]], ["/whole", [[V]]], ["/worker", [["hls /play?id=a"]]],
   ["/camera", [[]]], ["/known-media", [[], []]], ["/small", [[V]], { buttons: 0 }], ["/text", []],
+  // Found, but the app cannot save it, so there is no button.
+  ["/locked", [["hls /locked/q0.m3u8"]], { buttons: 0, before: [V] }], ["/broadcast", [["hls /live/q0.m3u8"]], { buttons: 0, before: [V] }],
+  ["/compact", [[V]]], ["/corner", [[V]]], ["/dialog", [[V]]],
 ];
+const BIG = "Download this video", isButton = (t) => t === BIG || t === "\u2193";
 const VIEWS = `JSON.stringify([...udmMedia.players.values()].map((p) => ({ sure: p.view.sure, offers: p.view.offers.map((o) => { const u = new URL(o.url); return o.kind + " " + u.pathname + u.search; }) })))`;
 
 async function detection(b) {
@@ -106,95 +116,183 @@ async function detection(b) {
       const extra = [...ever].filter((x) => !wanted.flat().includes(x) && !o.before?.includes(x));
       expect("never offered anything else", extra, []);
       const buttons = o.buttons ?? wanted.filter((w) => w.length).length;
-      const count = async () => (await texts(at)).filter((t) => t.text === "Download").length;
+      const count = async () => (await texts(at)).filter((t) => isButton(t.text)).length;
       await until(async () => (await count()) === buttons, 3000);
       expect("buttons", await count(), buttons);
     } finally { await page.close(); }
   }));
 }
 
-const links = (b) => b.messages().filter((x) => ["propose", "options", "renew"].includes(x.m.type));
+const sent = (b, type = "propose") => b.messages().filter((x) => x.m.type === type);
+const says = async (page, text) => { const t = (await texts(page)).map((t) => t.text); return typeof text === "string" ? t.includes(text) : t.some((x) => text.test(x)); };
+async function must(what, f, ms) { const v = await until(f, ms); if (!v) throw new Error(`never: ${what}`); return v; }
+const ready = (page) => must("the button", () => says(page, BIG), 12_000);
+async function openPanel(page) {
+  await ready(page); await press(page, BIG);
+  if (!await until(() => says(page, "Size"), 5000)) throw new Error(`no table: ${JSON.stringify((await texts(page)).map((t) => t.text))}`);
+}
+/** Presses the Download button of the row with this quality. */
+async function choose(page, quality) {
+  const cells = (await texts(page)).filter((t) => /^(\d+p\d*|Original|Sound only.*)$/.test(t.text)).map((t) => t.text);
+  if (!cells.includes(quality)) throw new Error(`${quality} is missing: ${JSON.stringify(cells)}`);
+  await press(page, "Download", cells.indexOf(quality));
+}
+/** What FFmpeg finds in a saved file. */
+function check(b, name, wanted) {
+  const all = readdirSync(b.downloads);
+  if (!all.includes(name)) throw new Error(`${name} was not saved, only ${JSON.stringify(all)}`);
+  const file = join(b.downloads, name);
+  const p = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,height:format=duration", "-of", "json", file]));
+  const of = (kind) => p.streams.find((s) => s.codec_type === kind);
+  expect(name, [of("video")?.height ?? null, !!of("audio"), Math.round(Number(p.format.duration))], wanted);
+  execFileSync("ffmpeg", ["-v", "error", "-xerror", "-i", file, "-f", "null", "-"]);
+}
+const picture = async (page, name) => { if (process.env.PICTURES) writeFileSync(join(process.env.PICTURES, `${name}.png`), Buffer.from((await page.send("Page.captureScreenshot", {})).data, "base64")); };
+
 async function button(b) {
-  await test("button sends the chosen option and the title to the app", async () => {
-    const page = await b.open("https://site.test/hls-no-ending"), before = links(b).length;
-    await until(async () => (await texts(page)).length);
-    expect("nothing is sent before a click", links(b).length, before);
-    await press(page, "Download");
-    await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
-    await press(page, "Download", 1);
-    const low = "180p \u00b7 MP4 \u00b7 H.264 \u00b7 800 kB";
-    if (!await until(async () => (await texts(page)).some((t) => t.text === low))) throw new Error(`no options: ${JSON.stringify((await texts(page)).map((t) => t.text))}`);
+  await test("from the button to a finished file: HLS", async () => {
+    const page = await b.open("https://site.test/film");
+    await ready(page);
+    expect("nothing is added before a click", [sent(b).length, readdirSync(b.downloads)], [0, []]);
+    expect("what the app was asked", sent(b, "options").every(({ m }) => !("title" in m.candidate)), true);
+    await openPanel(page);
     const shown = (await texts(page)).map((t) => t.text);
-    for (const t of ["360p \u00b7 MP4 \u00b7 H.264 \u00b7 about 2.0 MB", "Sound only \u00b7 French \u00b7 M4A"]) if (!shown.includes(t)) throw new Error(`${t} is missing: ${JSON.stringify(shown)}`);
-    await press(page, low);
-    await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
-    const { m } = links(b).at(-1);
-    expect("message", [m.type, m.candidate.url, m.candidate.kind, m.candidate.pageOrigin, m.candidate.title, m.pick], ["propose", "https://site.test/play?id=a", "hls", "https://site.test", "A film", { video: "v1", sound: "s-en" }]);
-    // The same choice again is a question, not a second download.
-    await press(page, "Sound only \u00b7 French \u00b7 M4A");
-    await until(() => links(b).at(-1).m.pick?.sound === "s-fr");
-    expect("only the sound", links(b).at(-1).m.pick, { sound: "s-fr" });
+    for (const t of ["A film", "site.test", "Format", "Quality", "360p", "180p", "TS"]) if (!shown.includes(t)) throw new Error(`${t} is missing: ${JSON.stringify(shown)}`);
+    await picture(page, "panel");
+    await choose(page, "180p");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    const { m } = sent(b).at(-1);
+    expect("message", [m.candidate.url, m.candidate.kind, m.candidate.pageOrigin, m.candidate.title], ["https://site.test/play?id=a&n=film", "hls", "https://site.test", "A film"]);
+    check(b, "A film.ts", [180, true, 12]);
+    await choose(page, "360p");
+    await must("the second file", () => readdirSync(b.downloads).includes("A film (1).ts"), 20_000);
+    check(b, "A film (1).ts", [360, true, 12]);
+    await page.close();
+  });
+  await test("from the button to a finished file: DASH, joined by FFmpeg", async () => {
+    const page = await b.open("https://site.test/film-dash");
+    await openPanel(page); await choose(page, "360p");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    check(b, "Another film.mp4", [360, true, 12]);
+    await choose(page, "Sound only");
+    await must("the sound", () => readdirSync(b.downloads).includes("Another film.m4a"), 20_000);
+    check(b, "Another film.m4a", [null, true, 12]);
+    await page.close();
+  });
+  await test("shows progress while a file is saved", async () => {
+    const page = await b.open("https://site.test/slow-file");
+    await openPanel(page); await choose(page, "Original");
+    await must("a percentage with speed", () => says(page, /^\d+% \u00b7 .+\/s$/), 8000);
+    await must("the percentage on the button", () => says(page, /^\d+%$/), 3000);
+    await picture(page, "progress");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    check(b, "A slow film.mp4", [360, true, 12]);
     await page.close();
   });
   await test("a duplicate is added only after a second yes", async () => {
     const page = await b.open("https://site.test/titled");
-    await until(async () => (await texts(page)).length);
-    const send = async () => { await press(page, "Download", 1); await until(() => links(b).at(-1).m.candidate.url.endsWith("/v.mp4")); };
-    await press(page, "Download"); await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
-    await send(); await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
-    expect("the video's own title", links(b).at(-1).m.candidate.title, "Summer by the sea");
-    await press(page, "Download"); await press(page, "Download"); await sleep(200);
-    await press(page, "Download", 1);
-    if (!await until(async () => (await texts(page)).some((t) => t.text === "Download again"))) throw new Error(JSON.stringify((await texts(page)).map((t) => t.text)));
-    expect("the second message", links(b).at(-1).r.type !== "accepted" && !links(b).at(-1).m.again, true);
+    await openPanel(page); await choose(page, "Original");
+    await must("saved", () => says(page, "Saved"), 15_000);
+    expect("the video's own title", sent(b).at(-1).m.candidate.title, "Summer by the sea");
+    await press(page, "Saved"); await press(page, "Saved"); await choose(page, "Original");
+    await must("the question", () => says(page, "Download again"));
+    expect("the answer", [sent(b).at(-1).r.type, sent(b).at(-1).r.name], ["duplicate", "Summer by the sea.mp4"]);
     await press(page, "Download again");
-    await until(() => links(b).at(-1).m.again === true);
-    expect("the user's yes", links(b).at(-1).m.again, true);
+    await must("the second file", () => readdirSync(b.downloads).includes("Summer by the sea (1).mp4"), 15_000);
     await page.close();
   });
-  await test("a newer link to a sent video goes to the app by itself", async () => {
-    const page = await b.open("https://site.test/renewed-later");
-    await until(async () => (await texts(page)).length);
-    await press(page, "Download"); await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
-    await press(page, "Download", 1); await until(async () => (await texts(page)).some((t) => t.text.startsWith("360p")));
-    await press(page, (await texts(page)).find((t) => t.text.startsWith("360p")).text);
-    await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
-    await page.run(`fetch("/b/master.m3u8?Expires=4000000600&Signature=2"); fetch("/a/master.m3u8?Expires=4000000600&Signature=2")`);
-    const renewed = () => links(b).filter((x) => x.m.type === "renew").map((x) => x.m.url);
-    await until(() => renewed().length, 5000); await sleep(500);
-    expect("only the link of that video", renewed(), ["https://site.test/a/master.m3u8?Expires=4000000600&Signature=2"]);
+  await test("an expired link continues with the page's newer one", async () => {
+    const page = await b.open("https://site.test/guarded");
+    await openPanel(page);
+    refused.add("1");
+    await choose(page, "Original");
+    await must("the failure", () => says(page, /refused access/), 10_000);
+    await page.run(`document.querySelector("video").src = "/v.mp4?Expires=4000000600&Signature=2&n=guard"`);
+    await must("the file", () => readdirSync(b.downloads).includes("A guarded film.mp4"), 15_000);
+    expect("renewed", sent(b, "renew").map((x) => [x.m.url, x.r.used]), [["https://site.test/v.mp4?Expires=4000000600&Signature=2&n=guard", true]]);
+    check(b, "A guarded film.mp4", [360, true, 12]);
     await page.close();
   });
   await test("a page cannot press the button", async () => {
-    const page = await b.open("https://site.test/direct"), before = links(b).length;
-    await until(async () => (await texts(page)).length);
+    const page = await b.open("https://site.test/direct"), before = sent(b).length;
+    await ready(page);
     await page.run(`[...document.documentElement.children].pop().click()`);
     await sleep(400);
-    expect("messages", links(b).length, before);
-    expect("texts", (await texts(page)).map((t) => t.text), ["Download", "\u00d7"]);
-    await press(page, "\u00d7"); await sleep(300);
-    expect("hidden by the user", (await texts(page)).length, 0);
+    expect("messages", sent(b).length, before);
+    expect("texts", (await texts(page)).map((t) => t.text), [BIG, "\u00d7"]);
+    await press(page, "\u00d7");
+    expect("hidden by the user", await until(async () => !(await texts(page)).length, 3000), true);
     await page.close();
   });
-  await test("fullscreen keeps one answer", async () => {
-    // The browser allows fullscreen in a tab, but not in the small windows used above.
-    const page = await b.attach((await b.cdp("Target.createTarget", { url: "https://site.test/fullscreen" })).targetId);
-    await until(async () => (await texts(page)).length);
-    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 100, y: 180, button: "left", clickCount: 1 });
-    expect("fullscreen", await until(() => page.run("!!document.fullscreenElement"), 3000), true);
-    await sleep(1500);
-    expect("offers", JSON.parse(await page.inside(VIEWS, ID)).map((x) => x.offers), [[A]]);
+  // The browser allows fullscreen in a tab, but not in the small windows used above.
+  const fullscreen = async (path) => {
+    const page = await b.attach((await b.cdp("Target.createTarget", { url: `https://site.test/${path}` })).targetId);
+    await ready(page);
+    const click = async (x, y) => { for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 }); };
+    await click(100, 180);
+    await must("fullscreen", () => page.run("!!document.fullscreenElement"), 3000);
+    return { page, click };
+  };
+  for (const [path, what, name] of [["film-full", "a fullscreen player", "full"], ["film-full-part", "a fullscreen player inside a component", "part"]]) await test(`works in ${what}`, async () => {
+    const { page } = await fullscreen(path);
+    await must("the button in front", async () => { await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 300 + Math.random() * 9, y: 300 }); return page.run(`document.elementFromPoint(innerWidth - 60, 24)?.nodeName === "DIV"`); }, 5000);
+    await openPanel(page); await picture(page, path); await choose(page, "180p");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    expect("the stream", sent(b).at(-1).m.candidate.url, `https://site.test/b/master.m3u8?n=${name}`);
+    expect("still fullscreen", await page.run("!!document.fullscreenElement"), true);
+    await page.run("document.exitFullscreen()");
+    await must("the normal place", () => page.run(`!document.fullscreenElement && [...document.documentElement.children].some((e) => e.matches(":popover-open"))`), 3000);
     await page.close();
   });
-  await test("a detached page list survives a stopped background script", async () => {
-    const page = await b.open("https://site.test/hls-no-ending");
-    await until(async () => (await texts(page)).length);
+  await test("shows no dead button on a bare fullscreen video", async () => {
+    const { page, click } = await fullscreen("film-full-bare");
+    const shown = () => page.run(`[...document.documentElement.children].some((e) => e.popover === "manual" && e.getBoundingClientRect().width > 0)`);
+    expect("hidden", await until(async () => !(await shown()), 3000), true);
+    await click(450, 300);
+    expect("back after fullscreen", await until(async () => !(await page.run("!!document.fullscreenElement")) && await shown(), 4000), true);
+    await openPanel(page);
+    await page.close();
+  });
+  await test("the panel opens in its final place", async () => {
+    const page = await b.open("https://site.test/direct");
+    await ready(page);
+    const edges = `(() => { const r = [...document.documentElement.children].pop().getBoundingClientRect(); return [r.left, r.right, r.top].map(Math.round); })()`;
+    // The message arrives before the browser draws the next picture.
+    await page.run(`addEventListener("click", () => { const c = new MessageChannel(); c.port1.onmessage = () => { window.first = ${edges}; }; c.port2.postMessage(0); }, true)`);
+    await openPanel(page); await sleep(300);
+    expect("first and final place", await page.run("window.first"), await page.run(edges));
+    await page.close();
+  });
+  await test("keeps the player's own controls free", async () => {
+    const page = await b.open("https://site.test/corner");
+    await ready(page); await sleep(400); await picture(page, "corner");
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x: 360, y: 20, button: "left", clickCount: 1 });
+    expect("the page's button still works", await until(() => page.run(`document.title === "cast"`), 2000), true);
+    await openPanel(page);
+    await page.close();
+  });
+  await test("a small player gets a small button and a full table", async () => {
+    const page = await b.open("https://site.test/compact");
+    await must("the small button", () => says(page, "\u2193"), 12_000);
+    await press(page, "\u2193"); await must("the table", () => says(page, "Size")); await picture(page, "compact");
+    const before = sent(b).length;
+    await choose(page, "Original"); await must("a message", () => sent(b).length > before);
+    await page.close();
+  });
+  await test("works inside a dialog", async () => {
+    const page = await b.open("https://site.test/dialog");
+    await openPanel(page);
+    await page.close();
+  });
+  await test("the choice survives a stopped background script", async () => {
+    const page = await b.open("https://site.test/film-b");
+    await openPanel(page);
     for (const t of await b.targets((t) => t.type === "service_worker" && t.url.includes(ID))) await b.cdp("Target.closeTarget", { targetId: t.targetId });
     await until(async () => !(await b.targets((t) => t.type === "service_worker" && t.url.includes(ID))).length, 3000);
-    const before = links(b).length;
-    await press(page, "Download"); await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2); await press(page, "Download", 1);
-    await until(() => links(b).length > before);
-    expect("kind", links(b).at(-1).m.candidate.kind, "hls");
+    const before = sent(b).length;
+    await choose(page, "360p");
+    await must("a message", () => sent(b).length > before);
+    expect("kind", sent(b).at(-1).m.candidate.kind, "hls");
     await page.close();
   });
   await test("stays light on a large, changing page", async () => {
@@ -227,6 +325,31 @@ async function button(b) {
 }
 
 /** Opens the extension's window on a page, as a click on its icon does. */
+async function popupOn(b, url) {
+  const page = await b.open(`https://${url}`);
+  await until(() => page.run(`[...document.querySelectorAll("video")].every((v) => v.currentTime > 0) && document.readyState === "complete"`), 5000);
+  await sleep(1500);
+  await b.cdp("Target.activateTarget", { targetId: page.targetId });
+  const [tab] = await b.targets((t) => t.type === "tab" && t.url === `https://${url}`);
+  await b.cdp("Extensions.triggerAction", { id: ID, targetId: tab.targetId });
+  const t = await must("the popup", async () => (await b.targets((t) => t.url === POPUP && t.type !== "tab" && t.targetId !== b.popup.targetId))[0]);
+  const p = await b.attach(t.targetId);
+  await until(() => p.run(`document.getElementById("state").textContent.startsWith("Connected")`));
+  await p.run(`document.getElementById("find").click()`);
+  await until(() => p.run(`!document.getElementById("find").disabled && !document.getElementById("panel").hidden`), 20_000);
+  return { page, p };
+}
+async function popupDownload(b) {
+  await test("from the extension's window to a finished file", async () => {
+    const { page, p } = await popupOn(b, "site.test/film-popup");
+    await must("the table", () => p.run(`document.querySelectorAll("#links tbody tr").length === 2`));
+    await picture(p, "popup");
+    await p.run(`[...document.querySelectorAll("#links tbody tr")].find((r) => r.textContent.includes("180p")).querySelector("button").click()`);
+    await must("saved", () => p.run(`document.getElementById("jobs").textContent.includes("Saved")`), 20_000);
+    check(b, "A film for the window.ts", [180, true, 12]);
+    await p.close(); await page.close();
+  });
+}
 async function popups(b, where) {
   const LIST = [
     ["site.test/direct", "Media found", ["v.mp4"]], ["site.test/hls", "Media found", ["master.m3u8"]], ["site.test/dash", "Media found", ["manifest.mpd"]],
@@ -237,19 +360,8 @@ async function popups(b, where) {
     ["site.test/outer", where === "on" ? "Media found" : "another site", where === "on" ? ["master.m3u8"] : []],
   ];
   for (const [url, state, names] of LIST) await test(`popup (${where}) ${url}`, async () => {
-    const page = await b.open(`https://${url}`);
+    const { page, p } = await popupOn(b, url);
     try {
-      await until(() => page.run(`[...document.querySelectorAll("video")].every((v) => v.currentTime > 0) && document.readyState === "complete"`), 5000);
-      await sleep(1500);
-      await b.cdp("Target.activateTarget", { targetId: page.targetId });
-      const [tab] = await b.targets((t) => t.type === "tab" && t.url === `https://${url}`);
-      await b.cdp("Extensions.triggerAction", { id: ID, targetId: tab.targetId });
-      const t = await until(async () => (await b.targets((t) => t.url === POPUP && t.type !== "tab" && t.targetId !== b.popup.targetId))[0]);
-      if (!t) throw new Error("the popup did not open");
-      const p = await b.attach(t.targetId);
-      await until(() => p.run(`document.getElementById("state").textContent.startsWith("Connected")`));
-      await p.run(`document.getElementById("find").click()`);
-      await until(() => p.run(`!document.getElementById("find").disabled && !document.getElementById("panel").hidden`), 20_000);
       const text = await p.run(`document.getElementById("panel").innerText + document.getElementById("note").textContent`);
       const found = await p.run(`[...document.querySelectorAll("#links li > span")].map((s) => s.textContent)`);
       await p.close();
@@ -269,6 +381,7 @@ try {
         expect("permissions", [p.origins, p.permissions.sort()], [[], ["activeTab", "contextMenus", "nativeMessaging", "scripting", "storage"]]);
       });
       await popups(off, "off");
+      await popupDownload(off);
     })(),
   ]);
 } finally {
