@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Download, type Progress, type Verdict } from "./api";
+import { helpText } from "./Extras";
 import { statusLine } from "./format";
 import type { Run } from "./AddForm";
 
@@ -12,6 +13,11 @@ export function DownloadList({ items, progress, run, empty, loaded }: {
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [link, setLink] = useState<Download | null>(null);
+  const [advice, setAdvice] = useState<{ name: string; text: string } | null>(null);
+  const explain = (d: Download) => {
+    setAdvice({ name: d.name, text: "Asking the assistant" });
+    return run(api.explain(d.id).then((h) => setAdvice({ name: d.name, text: helpText(h) }), (e) => { setAdvice(null); throw e; }));
+  };
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -26,12 +32,14 @@ export function DownloadList({ items, progress, run, empty, loaded }: {
 
   return (
     <>
+      {advice && <div className="note" role="status"><div className="grow"><strong className="clip">{advice.name}</strong><p>{advice.text}</p></div>
+        <button onClick={() => setAdvice(null)}>Close</button></div>}
       <div ref={box} className="list" onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}>
         {loaded && !items.length && <p className="empty">{empty}</p>}
         <ul style={{ height: items.length * ROW }}>
           {items.slice(first, last).map((d, i) => (
             <li key={d.id} style={{ top: (first + i) * ROW, height: ROW }} aria-setsize={items.length} aria-posinset={first + i + 1}>
-              <Row d={d} p={d.state === "running" ? progress.get(d.id) : undefined} run={run} onNewLink={() => setLink(d)} />
+              <Row d={d} p={d.state === "running" ? progress.get(d.id) : undefined} run={run} onNewLink={() => setLink(d)} onExplain={() => explain(d)} />
             </li>
           ))}
         </ul>
@@ -41,7 +49,7 @@ export function DownloadList({ items, progress, run, empty, loaded }: {
   );
 }
 
-function Row({ d, p, run, onNewLink }: { d: Download; p?: Progress; run: Run; onNewLink: () => void }) {
+function Row({ d, p, run, onNewLink, onExplain }: { d: Download; p?: Progress; run: Run; onNewLink: () => void; onExplain: () => unknown }) {
   const [ask, setAsk] = useState(false);
   const got = p?.received ?? d.received, total = p?.total ?? d.total;
   const unfinished = !["completed", "cancelled"].includes(d.state);
@@ -65,6 +73,7 @@ function Row({ d, p, run, onNewLink }: { d: Download; p?: Progress; run: Run; on
           {d.state === "paused" && act("Resume", () => run(api.resume(d.id)))}
           {["failed", "cancelled"].includes(d.state) && act("Try again", () => run(api.resume(d.id)))}
           {["failed", "paused"].includes(d.state) && act("New link", onNewLink)}
+          {d.state === "failed" && act("Explain", onExplain)}
           {d.state === "queued" && act(d.priority > 0 ? "Normal" : "First", () => run(api.setPriority(d.id, d.priority > 0 ? 0 : 1)))}
           {d.state === "completed" && act("Open", () => run(api.open(d.id)))}
           {d.state === "completed" && act("Show", () => run(api.reveal(d.id)))}

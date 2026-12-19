@@ -73,6 +73,7 @@ fn main() {
                 });
             }
             app.manage(commands::Browsers(link));
+            app.manage(commands::PendingRules::default());
             app.manage(service);
 
             let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
@@ -128,6 +129,17 @@ fn main() {
             commands::disconnect_browser,
             commands::decide_extension,
             commands::revoke_extension,
+            commands::list_rules,
+            commands::choose_rules,
+            commands::install_rules,
+            commands::enable_rules,
+            commands::remove_rules,
+            commands::get_assistant,
+            commands::set_assistant,
+            commands::remove_assistant,
+            commands::allow_assistant_data,
+            commands::explain_failure,
+            commands::suggest_name,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");

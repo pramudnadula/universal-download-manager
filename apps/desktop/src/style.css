@@ -51,3 +51,5 @@ th, td { padding: 8px 8px 8px 0; border-bottom: 1px solid var(--line); } td:firs
 dialog { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--text); width: 460px; padding: 20px; } dialog::backdrop { background: #0008; }
 dialog form { display: grid; gap: 12px; } dialog p { margin: 0; }
 .who { min-width: 340px; align-self: center; }
+.settings fieldset:not(.row) { display: grid; justify-items: start; }
+.settings > form > label { width: 280px; }

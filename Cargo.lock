@@ -4678,6 +4678,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tokio",
+ "udm-assist",
  "udm-core",
  "udm-engine",
  "udm-link",

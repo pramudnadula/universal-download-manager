@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Destination, type Schedule, type Verdict } from "./api";
+import { helpText } from "./Extras";
 import { linksIn } from "./format";
 
 export type Run = (work: Promise<unknown>) => Promise<void>;
@@ -13,7 +14,12 @@ export function AddForm({ run }: { run: Run }) {
   const [folders, setFolders] = useState<Destination[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [notes, setNotes] = useState<{ url: string; verdict: Verdict }[]>([]);
+  const [tip, setTip] = useState("");
   const links = linksIn(text);
+  const suggest = () => run(api.suggestName(name.trim()).then((h) => {
+    if (h.status === "ok") setName(h.suggestion);
+    setTip(h.status === "ok" ? "" : helpText(h));
+  }));
 
   useEffect(() => {
     if (more) void run(Promise.all([api.destinations().then(setFolders), api.schedules().then(setSchedules)]));
@@ -51,7 +57,9 @@ export function AddForm({ run }: { run: Run }) {
       {text.trim() && !links.length && <p className="hint">Enter a link that starts with https:// or http://.</p>}
       {more && (
         <div className="options">
-          <label>File name<input value={name} disabled={links.length > 1} placeholder="Use the site's name" onChange={(e) => setName(e.target.value)} /></label>
+          <label>File name<input value={name} disabled={links.length > 1} placeholder="Use the site's name" onChange={(e) => setName(e.target.value)} />
+            {name.trim() && <button type="button" onClick={() => void suggest()}>Suggest a better name</button>}
+            {tip && <span className="hint" role="status">{tip}</span>}</label>
           <label>Folder
             <select value={folder ?? ""} onChange={(e) => setFolder(e.target.value ? Number(e.target.value) : null)}>
               <option value="">Automatic</option>

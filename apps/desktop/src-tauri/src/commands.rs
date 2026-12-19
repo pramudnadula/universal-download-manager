@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use udm_assist::DataClass;
 use udm_core::{DownloadId, DownloadState, policy::Candidate};
 use udm_link::{
     protocol::Client,
@@ -15,6 +16,8 @@ use udm_link::{
 use udm_service::{
     AddOptions, Added, CategoryRule, Destination, LibraryItem, Schedule, Service, ServiceError, Settings, StoreError,
     View,
+    assistant::{AiProvider, Help, NewProvider},
+    site_rules::RulesInfo,
 };
 
 #[derive(serde::Serialize)]
@@ -164,9 +167,11 @@ pub fn save_category_rules(s: Svc, rules: Vec<CategoryRule>) -> Reply<()> {
 pub struct Browsers(pub Option<Link>);
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BrowserRow {
     name: &'static str,
     connected: bool,
+    with_chrome: bool,
 }
 #[derive(serde::Serialize)]
 pub struct Extension {
@@ -206,7 +211,11 @@ pub fn browser_state(app: AppHandle, s: Svc, b: State<Browsers>) -> Reply<Browse
         browsers: Browser::ALL
             .into_iter()
             .filter(|b| b.is_installed(&home))
-            .map(|b| BrowserRow { name: b.name(), connected: b.is_connected(&home, &host) })
+            .map(|b| BrowserRow {
+                name: b.name(),
+                connected: b.is_connected(&home, &host),
+                with_chrome: b.shares_chrome_folder(),
+            })
             .collect(),
         waiting: b.0.as_ref().map(|l| l.waiting()).unwrap_or_default().into_iter().map(with_owner).collect(),
         approved: approved
@@ -236,4 +245,68 @@ pub fn decide_extension(b: State<Browsers>, client: Client, approve: bool) -> Re
 #[tauri::command(async)]
 pub fn revoke_extension(s: Svc, client: Client) -> Reply<()> {
     Ok(s.store().revoke_client(&client.browser, &client.extension_id)?)
+}
+
+// Site rules
+
+/// The exact file the user was shown, so nothing can change before they agree.
+#[derive(Default)]
+pub struct PendingRules(std::sync::Mutex<Option<Vec<u8>>>);
+
+#[tauri::command(async)]
+pub fn list_rules(s: Svc) -> Reply<Vec<RulesInfo>> {
+    Ok(s.rules()?)
+}
+#[tauri::command(async)]
+pub fn choose_rules(app: AppHandle, s: Svc, pending: State<PendingRules>) -> Reply<Option<RulesInfo>> {
+    let Some(picked) = app.dialog().file().add_filter("Site rules", &["json"]).blocking_pick_file() else {
+        return Ok(None);
+    };
+    let file = std::fs::read(picked.into_path().map_err(fail)?).map_err(fail)?;
+    let info = s.inspect_rules(&file)?;
+    *pending.0.lock().unwrap() = Some(file);
+    Ok(Some(info))
+}
+#[tauri::command(async)]
+pub fn install_rules(s: Svc, pending: State<PendingRules>, agree: bool) -> Reply<()> {
+    let file = pending.0.lock().unwrap().take();
+    match file {
+        Some(file) if agree => Ok(s.install_rules(&file)?),
+        _ => Ok(()),
+    }
+}
+#[tauri::command(async)]
+pub fn enable_rules(s: Svc, id: String, on: bool) -> Reply<()> {
+    Ok(s.store().enable_rules(&id, on)?)
+}
+#[tauri::command(async)]
+pub fn remove_rules(s: Svc, id: String) -> Reply<()> {
+    Ok(s.store().remove_rules(&id)?)
+}
+
+// Assistant
+
+#[tauri::command(async)]
+pub fn get_assistant(s: Svc) -> Reply<Option<AiProvider>> {
+    Ok(s.provider()?)
+}
+#[tauri::command(async)]
+pub fn set_assistant(s: Svc, provider: NewProvider) -> Reply<()> {
+    Ok(s.set_provider(provider)?)
+}
+#[tauri::command(async)]
+pub fn remove_assistant(s: Svc) -> Reply<()> {
+    Ok(s.remove_provider()?)
+}
+#[tauri::command(async)]
+pub fn allow_assistant_data(s: Svc, class: DataClass, allowed: bool) -> Reply<()> {
+    Ok(s.allow_data(class, allowed)?)
+}
+#[tauri::command]
+pub async fn explain_failure(s: Svc<'_>, id: DownloadId) -> Reply<Help> {
+    Ok(s.explain_failure(id).await?)
+}
+#[tauri::command]
+pub async fn suggest_name(s: Svc<'_>, name: String) -> Reply<Help> {
+    Ok(s.suggest_name(&name).await?)
 }

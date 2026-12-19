@@ -15,6 +15,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tokio = { version = "1", features = ["sync"] }
+udm-assist = { path = "../../../crates/assist" }
 udm-core = { path = "../../../crates/core" }
 udm-engine = { path = "../../../crates/engine" }
 udm-link = { path = "../../../crates/link" }

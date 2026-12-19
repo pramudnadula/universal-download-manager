@@ -3,6 +3,7 @@ import { api, type CategoryRule, type Destination, type Schedule, type Settings 
 import { clock, minuteOf } from "./format";
 import type { Run } from "./AddForm";
 import { BrowserSettings } from "./Browsers";
+import { AssistantSettings, RulesSettings } from "./Extras";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -88,6 +89,9 @@ export function SettingsPage({ run }: { run: Run }) {
         ))}
         <button onClick={() => setSchedules([...schedules, { id: 0, name: "Night", daysMask: 127, startMinute: 60, endMinute: 360, speedLimitBps: null, enabled: true }])}>Add schedule</button>
       </section>
+
+      <RulesSettings run={run} />
+      <AssistantSettings run={run} />
     </div>
   );
 }

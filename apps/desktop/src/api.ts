@@ -26,8 +26,15 @@ export interface Schedule {
 export interface CategoryRule { category: string; destinationId: number | null; field: string; pattern: string }
 export interface Extension { browser: string; extensionId: string; ours: boolean }
 export interface BrowserState {
-  available: boolean; browsers: { name: string; connected: boolean }[]; waiting: Extension[]; approved: Extension[];
+  available: boolean; browsers: { name: string; connected: boolean; withChrome: boolean }[]; waiting: Extension[]; approved: Extension[];
 }
+export interface RulesInfo { id: string; name: string; version: number; sites: string[]; publisherKey: string; enabled: boolean }
+export type DataClass = "error_code" | "filename" | "host";
+export interface Assistant { id: number; kind: "local" | "remote"; name: string; endpoint: string | null; model: string; allowed: string[] }
+export interface NewAssistant { kind: "local" | "remote"; model: string; endpoint: string | null; apiKey: string | null }
+export type Help =
+  | { status: "ok"; suggestion: string } | { status: "consent_required"; missing: DataClass } | { status: "off" }
+  | { status: "failed"; message: string };
 export type AppEvent =
   | { type: "changed"; data: Download }
   | { type: "removed"; data: string }
@@ -66,6 +73,17 @@ export const api = {
   decide: ({ browser, extensionId }: Extension, approve: boolean) =>
     invoke<void>("decide_extension", { client: { browser, extensionId }, approve }),
   revoke: ({ browser, extensionId }: Extension) => invoke<void>("revoke_extension", { client: { browser, extensionId } }),
+  siteRules: () => invoke<RulesInfo[]>("list_rules"),
+  chooseRules: () => invoke<RulesInfo | null>("choose_rules"),
+  installRules: (agree: boolean) => invoke<void>("install_rules", { agree }),
+  enableRules: (id: string, on: boolean) => invoke<void>("enable_rules", { id, on }),
+  removeRules: (id: string) => invoke<void>("remove_rules", { id }),
+  assistant: () => invoke<Assistant | null>("get_assistant"),
+  setAssistant: (provider: NewAssistant) => invoke<void>("set_assistant", { provider }),
+  removeAssistant: () => invoke<void>("remove_assistant"),
+  allowData: (className: DataClass, allowed: boolean) => invoke<void>("allow_assistant_data", { class: className, allowed }),
+  explain: (id: string) => invoke<Help>("explain_failure", { id }),
+  suggestName: (name: string) => invoke<Help>("suggest_name", { name }),
   onLink: (f: () => void) => listen("udm-link", f),
   onEvent: (f: (e: AppEvent) => void) => listen<AppEvent>("udm", (e) => f(e.payload)),
   onReload: (f: () => void) => listen("udm-reload", f),

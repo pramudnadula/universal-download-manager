@@ -39,7 +39,7 @@ export function BrowserSettings({ run }: { run: Run }) {
       {!state.available && <p className="hint">The browser connection is not available on this computer.</p>}
       <p className="hint">Connecting adds a small settings file to the browser, so its extension can find this app.</p>
       {state.browsers.map((b) => (
-        <div key={b.name} className="row"><span className="who">{b.name}</span>
+        <div key={b.name} className="row"><span className="who">{b.name}{b.withChrome && <span className="hint"> (shares Chrome's connection)</span>}</span>
           {b.connected ? <button onClick={() => act(api.disconnectBrowser(b.name))}>Disconnect</button>
             : <button onClick={() => act(api.connectBrowser(b.name))}>Connect</button>}</div>
       ))}
