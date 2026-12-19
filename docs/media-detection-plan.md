@@ -18,6 +18,11 @@ and more detailed, but a quality table would have to be invented. The same is tr
 today for the other eight websites in that list. Their owners' own files are the
 realistic route, starting with Vimeo.
 
+**Changed later the same day:** the project's owner approved yt-dlp as an option that
+users turn on, for public videos without DRM. The qualities on YouTube and Facebook
+are real and come from yt-dlp. See
+[website support](website-support.md#website-downloads-with-yt-dlp).
+
 ## Gaps in the current design
 
 Found by reading the code. Those marked * were not reproduced in a browser.

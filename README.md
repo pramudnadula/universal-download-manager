@@ -17,16 +17,17 @@ and what is missing.
 - Can show a download button on videos, if you turn it on in the extension.
 - Lets you choose quality, sound track, only the sound, and subtitles, when a
   stream offers them.
-- Explains why a video from YouTube, Vimeo, Facebook and similar sites cannot be
-  saved, and links to the official way where there is one.
+- Saves public videos from YouTube and Facebook, after you turn on
+  [website downloads](#website-downloads-optional).
+- Explains why a video from Vimeo, TikTok and similar sites cannot be saved, and
+  links to the official way where there is one.
 - Shows everything you downloaded in a searchable library.
 - Can explain failed downloads with an optional assistant. It is off until you
   turn it on, and sends only the kinds of data you allow.
 
 It does not download DRM-protected, encrypted or live streams, so it does not
-work with Netflix, Prime Video or Disney+. It does not download from YouTube
-or other large video sites either, because they do not allow it or we could not
-confirm that they do.
+work with Netflix, Prime Video or Disney+. It also does not save videos that need an
+account or a payment. Other large video sites are not supported yet.
 [Website support](docs/website-support.md) explains each one. It contains no decryption code.
 Download only files that you are allowed to.
 
@@ -52,6 +53,19 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 **FFmpeg (optional):** streams with separate sound and video need
 [FFmpeg](https://ffmpeg.org). On Windows run `winget install ffmpeg`, on a Mac
 `brew install ffmpeg`. Everything else works without it.
+
+### Website downloads (optional)
+
+In the app's settings, choose **Turn on website downloads**. The app fetches
+[yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://github.com/denoland/deno),
+about 80 MB, from their official pages and checks both files. Then open a YouTube or
+Facebook video, click the extension's icon, choose **Find media on this page**, and
+pick a quality. Pasting the video's link into the app works too. Install FFmpeg to
+get the higher qualities.
+
+The terms of YouTube and Facebook may forbid downloading. Save only videos that you
+made or may copy. If a website stops working, choose **Update yt-dlp** in the
+settings. This feature is new and was tested on one Mac only.
 
 ### Add the browser extension
 
@@ -133,4 +147,5 @@ Without FFmpeg, the test for joining sound and video only checks the message.
 ## Licence
 
 [Apache License 2.0](LICENSE). Each release includes the licences of the
-libraries it uses.
+libraries it uses. yt-dlp and Deno are not included: the app fetches them from
+their own projects, under their own licences, if you turn on website downloads.

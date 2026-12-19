@@ -2,6 +2,13 @@
 
 ## Not released yet
 
+- New: save public videos from YouTube and Facebook, in the extension or the app,
+  with a choice of quality or only the sound. Turn on "Website downloads" in the
+  app's settings first. The app then fetches yt-dlp and Deno, two separate programs.
+  Videos with DRM, live videos, and videos that need an account or a payment are
+  refused.
+- Changed: after a short problem, the download button tries again after 2 seconds
+  instead of 15.
 - New: for websites such as YouTube and Vimeo, the extension shows separate facts:
   whether a video is on the page, where its details come from, whether the app can
   save it, and the website's own way to get the file.
@@ -34,7 +41,8 @@
   where possible, and says why a video cannot be saved.
 - Changed: the app no longer downloads videos from YouTube, Dailymotion, Vimeo,
   Facebook, Instagram, TikTok, X, Twitch and Reddit by their links, because these
-  websites do not allow it or we could not confirm that they do. Downloads that
+  websites do not allow it or we could not confirm that they do. YouTube and Facebook
+  work after you turn on website downloads. Downloads that
   the website itself starts in your browser still work.
 - New: the extension finds streams and files whose links have no ending such as
   `.mp4`, and gives each video on a page its own download button.
