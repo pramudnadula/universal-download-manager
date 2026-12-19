@@ -318,9 +318,50 @@ async function button(b) {
     await page.close();
   });
   await test("no script on known websites", async () => {
-    const page = await b.open("https://www.youtube.com/hls"); await sleep(1500);
+    const page = await b.open("https://www.dailymotion.com/hls"); await sleep(1500);
     expect("texts", (await texts(page)).length, 0);
     expect("script", await page.inside("1", ID).catch(() => "none"), "none");
+    await page.close();
+  });
+  // The button of known websites. `asked` counts the questions about a video.
+  const asked = () => sent(b, "options").length + sent(b, "describe").length;
+  await test("YouTube: from the button to a finished file", async () => {
+    const before = asked(), page = await b.open("https://www.youtube.com/shorts/ScMzIvxBSi4?feature=x");
+    await ready(page); await sleep(1500);
+    expect("questions before a click", asked(), before);
+    await openPanel(page); await picture(page, "youtube-button");
+    expect("the page's title", await says(page, "A short film"), true);
+    await choose(page, "360p");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    const { candidate } = sent(b).at(-1).m;
+    expect("sent", [candidate.url, candidate.kind], ["https://www.youtube.com/watch?v=ScMzIvxBSi4", "site"]);
+    check(b, "A website film.mp4", [360, true, 12]);
+    await page.run(`leave("/")`);
+    await page.run(`document.body.append("changed")`);
+    await must("no button on a page that names no video", async () => !(await page.run(`[...document.documentElement.children].some((e) => e.popover === "manual" && e.style.display !== "none")`)));
+    await page.close();
+  });
+  await test("YouTube: no button with DRM or without a video page", async () => {
+    for (const path of ["embed/drmdrmdrm00", "hls"]) {
+      const page = await b.open(`https://www.youtube.com/${path}`);
+      await must("the player", () => page.run(`document.querySelector("video")?.currentTime > 0`)); await sleep(1500);
+      expect(path, (await texts(page)).length, 0);
+      await page.close();
+    }
+  });
+  await test("YouTube inside another website", async () => {
+    const page = await b.open("https://site.test/embeds");
+    const t = await must("the frame", async () => (await b.targets((t) => t.type === "iframe" && t.url.includes("/embed/")))[0]), frame = await b.attach(t.targetId);
+    await ready(frame);
+    await page.close();
+  });
+  await test("Facebook: a button only on posts that name one video", async () => {
+    const page = await b.open("https://www.facebook.com/feed");
+    await page.run(`document.querySelectorAll("video").forEach((v) => { v.style.height = "180px"; })`);
+    await ready(page); await sleep(1500);
+    expect("buttons", (await texts(page)).filter((t) => isButton(t.text)).length, 1);
+    await openPanel(page);
+    expect("asked about", sent(b, "options").at(-1).m.candidate.url, "https://www.facebook.com/watch/?v=111");
     await page.close();
   });
   await test("turning it off removes everything", async () => {
@@ -370,7 +411,7 @@ async function websiteDownload(b) {
     await picture(p, "website");
     await p.run(`[...document.querySelectorAll("#links tbody tr")].find((r) => r.textContent.includes("360p")).querySelector("button").click()`);
     await must("saved", () => p.run(`document.getElementById("jobs").textContent.includes("Saved")`), 20_000);
-    check(b, "A website film.mp4", [360, true, 12]);
+    check(b, "A website film (1).mp4", [360, true, 12]);
     await p.close(); await page.close();
   });
 }
@@ -403,12 +444,23 @@ async function realWebsites() {
   const PAGES = process.argv.length > 3 ? process.argv.slice(3) : ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/",
     "https://www.dailymotion.com/video/x84sh87", "https://www.facebook.com/watch/?v=10153231379946729", "https://www.instagram.com/p/fA9uwTtkSN/",
     "https://www.tiktok.com/@scout2015/video/6718335390845095173", "https://www.twitch.tv/twitch", "https://www.netflix.com/title/80057281"];
-  const b = await start(false), pages = await Promise.all(PAGES.map((u) => b.open(u)));
+  const b = await start(!!process.env.UDM_TEST_TOOLS), pages = await Promise.all(PAGES.map((u) => b.open(u)));
   await until(async () => (await Promise.all(pages.map((p) => p.run(`[...document.querySelectorAll("video")].some((v) => v.readyState > 1)`).catch(() => false)))).every(Boolean), 20_000);
   for (const [i, page] of pages.entries()) {
     console.log(`\n${PAGES[i]}`);
     try {
       await b.cdp("Target.activateTarget", { targetId: page.targetId });
+      if (process.env.UDM_TEST_TOOLS) {
+        const there = await until(() => says(page, BIG), 8000);
+        await picture(page, `real-${i}-button`);
+        console.log(`  button on the video: ${there ? "yes" : "no"}`);
+        if (there) {
+          await press(page, BIG);
+          const ok = await until(() => says(page, "Size"), 60_000);
+          await picture(page, `real-${i}-panel`);
+          console.log(`  its panel: ${ok ? (await texts(page)).map((t) => t.text).filter((t) => /^(\d+p\d*|HD|SD)$/.test(t)).join(", ") : JSON.stringify((await texts(page)).map((t) => t.text))}`);
+        }
+      }
       const url = await page.run("location.href"), [tab] = await b.targets((t) => t.type === "tab" && t.url === url);
       if (url !== PAGES[i]) console.log(`  now at ${url}`);
       await b.cdp("Extensions.triggerAction", { id: ID, targetId: tab.targetId });

@@ -3,7 +3,7 @@ use udm_core::{
     DownloadId, DownloadState,
     policy::{Candidate, Verdict},
 };
-use udm_service::{Found, Pick, SiteInfo};
+use udm_service::{Found, Pick, SiteInfo, Websites};
 
 /// Version 1 came with 0.1. Its requests still work and get version 1 answers.
 pub const VERSIONS: std::ops::RangeInclusive<u32> = 1..=2;
@@ -61,6 +61,9 @@ pub enum RequestBody {
     Describe {
         page_url: String,
     },
+    /// Asks whether website downloads are on. It names no page, so the
+    /// extension may ask before a click.
+    Websites {},
     Status {
         id: DownloadId,
     },
@@ -114,6 +117,9 @@ pub enum ReplyBody {
     /// Empty when the app does not know the website.
     Site {
         site: Option<Box<SiteInfo>>,
+    },
+    Websites {
+        state: Websites,
     },
     Status {
         id: DownloadId,

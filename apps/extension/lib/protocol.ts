@@ -36,6 +36,7 @@ export type Reply =
   | { type: "duplicate"; id: string; name: string; finished: boolean }
   | { type: "renewed"; used: boolean }
   | { type: "site"; site: SiteInfo | undefined }
+  | { type: "websites"; state: "none" | "off" | "ready" }
   | { type: "ready"; approved: boolean }
   | { type: "accepted"; id: string }
   | { type: "verdict"; message: string; decision: string }
@@ -99,6 +100,7 @@ export function parseReply(raw: unknown, requestId: string): Reply {
       name: typeof r.name === "string" ? r.name : undefined, errorCode: typeof r.errorCode === "string" ? r.errorCode : undefined,
     } };
   if (r.type === "renewed" && typeof r.used === "boolean") return { type: "renewed", used: r.used };
+  if (r.type === "websites" && (r.state === "none" || r.state === "off" || r.state === "ready")) return { type: "websites", state: r.state };
   if (r.type === "site") return { type: "site", site: parseSite(r.site) };
   const v = r.verdict as Record<string, unknown> | undefined;
   if (r.type === "verdict" && typeof v?.message === "string" && typeof v.decision === "string")
@@ -110,7 +112,7 @@ export function describe(r: Reply): string {
   if (r.type === "accepted") return "Added to the app.";
   if (r.type === "ready") return r.approved ? "Connected to the app." : "Approve this extension in the app.";
   if (r.type === "duplicate") return r.finished ? `The app already saved this as \u201c${r.name}\u201d.` : `\u201c${r.name}\u201d is already on the app's list.`;
-  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed" || r.type === "status") return "";
+  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed" || r.type === "status" || r.type === "websites") return "";
   if (r.type === "verdict")
     return r.decision === "needs_confirmation" ? `${r.message} Add the link in the app to confirm.` : r.message;
   switch (r.code) {
@@ -144,10 +146,11 @@ export function mediaLinks(urls: string[]): string[] {
 }
 /** Websites the app knows. The app's own modules decide; a test there keeps
  *  this list equal to them. */
-export interface KnownSite { name: string; drm: boolean; hosts: string[]; media: string[] }
+/** `tool` is true if the app can save its videos after the user turned that on. */
+export interface KnownSite { name: string; drm: boolean; tool: boolean; hosts: string[]; media: string[] }
 const KNOWN: KnownSite[] = sites;
-/** Pages where looking for media is pointless. */
-export const SKIPPED = KNOWN.flatMap((s) => s.hosts);
+/** Pages where a download button is pointless. */
+export const SKIPPED = KNOWN.filter((s) => !s.tool).flatMap((s) => s.hosts);
 function find(url: string | undefined, hosts: (s: KnownSite) => string[]): KnownSite | undefined {
   if (!isWebLink(url) || !URL.canParse(url)) return undefined;
   const host = new URL(url).hostname;
@@ -226,7 +229,7 @@ export function trackText(c: Choice): string {
 }
 
 /** A request from the download button inside a page. Pages are not trusted. */
-export type Ask = { type: "known"; start: number } | { type: "options"; url: string } | { type: "page" } | { type: "progress"; id: string }
+export type Ask = { type: "known"; start: number } | { type: "options"; url: string } | { type: "page" } | { type: "websites" } | { type: "progress"; id: string }
   | { type: "add"; url: string; title?: string; pick?: Pick; again: boolean };
 function parsePick(raw: unknown): Pick | undefined {
   const r = record(raw);
@@ -245,6 +248,7 @@ export function parseAsk(raw: unknown): Ask | undefined {
   const r = raw as Record<string, unknown>;
   if (r.type === "known") return typeof r.start === "number" && Number.isFinite(r.start) ? { type: "known", start: r.start } : undefined;
   if (r.type === "page") return { type: "page" };
+  if (r.type === "websites") return { type: "websites" };
   if (r.type === "progress") return typeof r.id === "string" && /^[\w-]{1,64}$/.test(r.id) ? { type: "progress", id: r.id } : undefined;
   if (typeof r.url !== "string" || !isWebLink(r.url) || !URL.canParse(r.url)) return undefined;
   const title = typeof r.title === "string" ? { title: r.title } : {};

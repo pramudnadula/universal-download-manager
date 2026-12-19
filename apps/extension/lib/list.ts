@@ -138,7 +138,7 @@ export function showDownloads({ list, note, jobs }: Places, offers: Offer[], act
     const load = async () => {
       let r = extra.known?.(offer);
       if (!r) {
-        body.replaceChildren(make("p", "Reading the options"));
+        body.replaceChildren(make("p", offer.kind === "site" ? "Reading the qualities. This takes a few seconds." : "Reading the options"));
         r = await act.options(offer);
       }
       if (r.type === "options" && r.options.videos.length + r.options.sounds.length) return show(r.options);

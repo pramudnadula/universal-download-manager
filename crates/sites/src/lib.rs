@@ -328,7 +328,7 @@ mod tests {
         let want: Vec<_> = all()
             .iter()
             .map(|s| {
-                serde_json::json!({"name": s.name(), "drm": s.access() == Access::Drm, "hosts": s.hosts(), "media": s.media_hosts()})
+                serde_json::json!({"name": s.name(), "drm": s.access() == Access::Drm, "tool": s.tool(), "hosts": s.hosts(), "media": s.media_hosts()})
             })
             .collect();
         assert_eq!(list, serde_json::json!(want), "{}", serde_json::to_string_pretty(&want).unwrap());

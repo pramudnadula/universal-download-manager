@@ -72,6 +72,16 @@ pub struct ToolsState {
     pub hosts: Vec<&'static str>,
 }
 
+/// Whether website downloads work, for who may know nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Websites {
+    /// There is no yt-dlp for this computer.
+    None,
+    Off,
+    Ready,
+}
+
 /// What the app can do with a link of a known website.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -106,6 +116,15 @@ impl Service {
         (self.0.tools.on.load(Ordering::Relaxed) && p.is_complete()).then_some(p)
     }
 
+    pub fn websites(&self) -> Websites {
+        if self.program().is_some() {
+            Websites::Ready
+        } else if self.tools_folder().is_some() && install::available() {
+            Websites::Off
+        } else {
+            Websites::None
+        }
+    }
     pub fn tools(&self) -> ToolsState {
         let sites = || udm_sites::all().iter().filter(|s| s.tool());
         ToolsState {

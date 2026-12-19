@@ -35,7 +35,9 @@ impl Site for YouTube {
             [id] if under(url, &["youtu.be"]) => id.into(),
             _ => return None,
         };
-        plain(&id).filter(|i| i.len() == 11).map(|i| format!("https://www.youtube.com/watch?v={i}"))
+        plain(&id)
+            .filter(|i| i.len() == 11 && *i != "videoseries")
+            .map(|i| format!("https://www.youtube.com/watch?v={i}"))
     }
     fn serves_video(&self, url: &Url) -> bool {
         under(url, &["googlevideo.com"])

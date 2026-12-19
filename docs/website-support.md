@@ -78,8 +78,11 @@ which way of downloading the website allows. The download policy then decides.
   other files from these websites still work.
 - **Exception:** a download that the website itself starts in the browser, such as
   Vimeo's own Download button or YouTube Studio, may be taken over by the app.
-- **The video button** does not appear for these websites, and their links are not
-  checked in advance.
+- **The video button** appears on YouTube and Facebook videos, also on YouTube
+  players inside other websites, and lists the qualities after a click. Before the
+  click the extension asks the app only whether website downloads are on, and names
+  no page. In a list of Facebook posts, a button appears only if the post links to
+  exactly one video. On the other websites in this table there is no button.
 - **Panel:** for these websites the extension shows four separate facts: whether a
   video is on the page, where its details come from, whether the app can download
   it, and the website's own way to get the file. Title, picture and length appear

@@ -24,7 +24,7 @@ use std::{
 };
 use tokio::sync::{Notify, broadcast};
 use tokio_util::sync::CancellationToken;
-pub use tool::{Save, ToolsState};
+pub use tool::{Save, ToolsState, Websites};
 use udm_core::{
     DownloadId, DownloadKind, DownloadState, Part, names,
     policy::{self, Candidate, PolicyContext, Verdict},

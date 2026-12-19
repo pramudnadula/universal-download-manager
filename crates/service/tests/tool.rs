@@ -192,7 +192,10 @@ async fn works_only_after_it_was_turned_on_and_only_for_videos() {
     assert_eq!(refused(&s, candidate(PAGE)).reason, Reason::SiteNotPermitted);
     s.set_settings(Settings::default()).unwrap();
 
+    let none = tempfile::tempdir().unwrap();
+    assert_eq!((open(none.path()).websites(), s.websites()), (Websites::None, Websites::Ready));
     assert!(!s.turn_tools(false).await.unwrap().on);
+    assert_eq!(s.websites(), Websites::Off);
     let v = refused(&s, candidate(PAGE));
     assert!(v.reason == Reason::SiteNotAuthorised && v.message.contains("turn on website downloads"), "{}", v.message);
     assert!(matches!(s.options(candidate(PAGE), false).await.unwrap(), Options::NotAllowed { .. }));

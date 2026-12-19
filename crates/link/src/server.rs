@@ -157,6 +157,7 @@ impl Link {
             RequestBody::Renew { id, url } => {
                 Ok(ReplyBody::Renewed { used: self.0.service.renew_link(id, &url, &owner(client)).unwrap_or(false) })
             }
+            RequestBody::Websites {} => Ok(ReplyBody::Websites { state: self.0.service.websites() }),
             RequestBody::Describe { page_url } => {
                 let site = self.0.service.describe_site(&page_url, MAX_THUMBNAIL).await;
                 Ok(ReplyBody::Site { site: site.map(Box::new) })

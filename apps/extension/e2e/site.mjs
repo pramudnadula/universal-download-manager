@@ -78,6 +78,11 @@ export const pages = {
   "/blog": `${head}<iframe src="https://player.vimeo.com/video/1084537"></iframe>`,
   "/framed": `${head}<iframe src="https://consent.dailymotion.com/index.html"></iframe><iframe src="https://geo.dailymotion.com/player/x1.html"></iframe>`,
   "/consent": `${head}<iframe src="https://consent.dailymotion.com/index.html"></iframe>`,
+  "/shorts/ScMzIvxBSi4": page(`document.title = "(3) A short film - YouTube"; hls("/a/master.m3u8"); window.leave = (to) => history.pushState(0, "", to);`),
+  "/embed/aqz-KE-bpKQ": page(`hls("/a/master.m3u8")`),
+  "/embed/drmdrmdrm00": page(`const a = await navigator.requestMediaKeySystemAccess("org.w3.clearkey", [{ initDataTypes: ["cenc"], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }]); const v = add(); await v.setMediaKeys(await a.createMediaKeys()); hls("/a/master.m3u8", v)`),
+  "/embeds": `${head}<h1>A blog</h1><iframe src="https://www.youtube.com/embed/aqz-KE-bpKQ" allow="autoplay"></iframe>`,
+  "/feed": page(`for (const links of [["/reel/111/?s=1", "/someone"], ["/someone"], ["/reel/222/", "/reel/333/"]]) { const post = document.createElement("div"), inner = document.createElement("div"); post.append(inner); for (const l of links) { const a = document.createElement("a"); a.href = l; a.textContent = l; post.append(a); } document.body.append(post); hls("/a/master.m3u8", add(inner)); }`),
   "/watch": `${head}<p>A page of a known website.</p>`,
   "/video/1084537": page(`hls("https://vod.vimeocdn.com/a/master.m3u8")`),
 };

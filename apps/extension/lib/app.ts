@@ -6,6 +6,7 @@ type Body =
   | { type: "inspect"; candidate: Candidate }
   | { type: "options"; candidate: Candidate }
   | { type: "describe"; pageUrl: string }
+  | { type: "websites" }
   | { type: "renew"; id: string; url: string }
   | { type: "propose"; candidate: Candidate; takeOver?: { totalBytes?: number }; maxHeight?: number; pick?: Pick; again?: boolean };
 
@@ -26,6 +27,8 @@ const plain = ({ title: _, ...rest }: Candidate): Candidate => rest;
 export const hello = () => ask(1, { type: "hello", extensionVersion: browser.runtime.getManifest().version });
 /** Sends the page's link, so call it only after a click. */
 export const describeSite = (pageUrl: string) => ask(1, { type: "describe", pageUrl });
+/** Whether website downloads are on. It names no page. */
+export const websites = () => ask(2, { type: "websites" });
 export const renew = (id: string, url: string) => ask(2, { type: "renew", id, url });
 /** The browser already started this download, so the app only takes it over. */
 export const takeOver = (candidate: Candidate, totalBytes?: number) =>

@@ -60,7 +60,9 @@ In the app's settings, choose **Turn on website downloads**. The app fetches
 [yt-dlp](https://github.com/yt-dlp/yt-dlp) and [Deno](https://github.com/denoland/deno),
 about 80 MB, from their official pages and checks both files. Then open a YouTube or
 Facebook video, click the extension's icon, choose **Find media on this page**, and
-pick a quality. Pasting the video's link into the app works too. Install FFmpeg to
+pick a quality. With the [download button](#add-the-browser-extension) turned on, you
+can also choose **Download this video** on the player itself. Pasting the video's link
+into the app works too. Install FFmpeg to
 get the higher qualities.
 
 The terms of YouTube and Facebook may forbid downloading. Save only videos that you
@@ -82,7 +84,11 @@ read the websites you visit. The extension uses this to notice videos and the
 type and size of media files. It keeps these links in the browser's memory until
 you close the tab, never on disk, and not for private windows.
 
-The button appears only when the app can save the video. To know that, the
+On YouTube and Facebook the button appears on every video that the extension can
+recognise, and the app learns about a video only when you click it. If website
+downloads are off, the button tells you so.
+
+Elsewhere, the button appears only when the app can save the video. To know that, the
 extension sends the media links of videos you can see, and the website's name, to
 the app on your computer. The app then reads the stream's lists or the file's
 details from the server that holds the video. This happens before you click, but

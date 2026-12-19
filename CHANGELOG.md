@@ -7,6 +7,8 @@
   app's settings first. The app then fetches yt-dlp and Deno, two separate programs.
   Videos with DRM, live videos, and videos that need an account or a payment are
   refused.
+- New: the download button also appears on YouTube and Facebook videos, and on YouTube
+  players inside other websites. The app learns about a video only when you click it.
 - Changed: after a short problem, the download button tries again after 2 seconds
   instead of 15.
 - New: for websites such as YouTube and Vimeo, the extension shows separate facts:
