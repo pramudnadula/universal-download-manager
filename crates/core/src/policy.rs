@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-pub const POLICY_VERSION: u32 = 1;
+pub const POLICY_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -186,6 +186,9 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
     if blocked {
         return Err(Verdict::refused(Reason::SiteNotPermitted));
     }
+    if DRM_SERVICES.contains(&host.strip_prefix("www.").unwrap_or(&host)) {
+        return Err(Verdict::drm(Protection::Unknown));
+    }
     // A page that uses DRM may also offer ordinary files, such as a PDF. Only
     // media is refused because of the page's DRM signal.
     if c.encrypted_media_seen && (c.kind != DownloadKind::File || looks_like_media(&url)) {
@@ -196,6 +199,11 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
     }
     Ok(url)
 }
+
+/// Services whose main site offers only DRM-protected video. Their other hosts,
+/// such as help pages, are not included. This gives a clear answer early; media
+/// from any other site is still checked before it is downloaded.
+const DRM_SERVICES: [&str; 3] = ["netflix.com", "primevideo.com", "disneyplus.com"];
 
 fn looks_like_media(url: &Url) -> bool {
     const MEDIA: [&str; 14] =
@@ -304,6 +312,19 @@ mod tests {
         }
         let pdf = Candidate { encrypted_media_seen: true, ..file("https://example.com/help.pdf") };
         assert!(evaluate(&pdf, &ctx).is_allowed());
+    }
+
+    #[test]
+    fn drm_services_are_refused_with_the_reason() {
+        for u in
+            ["https://www.netflix.com/watch/1?trackId=2", "https://NETFLIX.com./title/1", "https://www.disneyplus.com/"]
+        {
+            assert_eq!(reason(&file(u)), Reason::DrmProtected, "{u}");
+        }
+        for u in ["https://help.netflix.com/guide.pdf", "https://notnetflix.com/a", "https://netflix.com.example.com/a"]
+        {
+            assert_eq!(reason(&file(u)), Reason::Ok, "{u}");
+        }
     }
 
     #[test]

@@ -242,15 +242,19 @@ async fn wrong_ranges_and_error_pages_are_rejected() {
     let c = Case::new(Resource::new(vec![])).await;
     let mut page = Resource::new(b"<html>sign in</html>".to_vec());
     page.content_type = "text/html; charset=utf-8".into();
-    c.server.put("/movie.mp4", page);
-    let req = Request {
-        job: job(&c.server.url("/movie.mp4"), true),
-        part_file: c.part(),
-        saved: None,
-        connections: 1,
-        stop: CancellationToken::new(),
-    };
-    assert!(matches!(engine(0).run(req, c.log.clone()).await, Err(EngineError::UnexpectedPage)));
+    // Links to a page often have no file ending, such as a video site's /watch/1.
+    for (path, saved) in [("/movie.mp4", false), ("/watch/1", false), ("/", false), ("/manual.html", true)] {
+        c.server.put(path, page.clone());
+        let req = Request {
+            job: job(&c.server.url(path), true),
+            part_file: c.part(),
+            saved: None,
+            connections: 1,
+            stop: CancellationToken::new(),
+        };
+        let got = engine(0).run(req, c.log.clone()).await;
+        assert!(if saved { got.is_ok() } else { matches!(got, Err(EngineError::UnexpectedPage)) }, "{path}");
+    }
 }
 
 #[tokio::test]

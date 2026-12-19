@@ -132,7 +132,8 @@ pub(crate) async fn probe(c: &Client, url: &Url) -> Result<(Meta, Option<Respons
     let content_type =
         text(h, header::CONTENT_TYPE).map(|t| t.split(';').next().unwrap_or(t).trim().to_ascii_lowercase());
     let file_name = file_name(h, r.url(), url);
-    if content_type.as_deref() == Some("text/html") && expects_binary(url) && disposition(h).is_none() {
+    let page = matches!(content_type.as_deref(), Some("text/html" | "application/xhtml+xml"));
+    if page && !names_a_page(url) && disposition(h).is_none() {
         return Err(EngineError::UnexpectedPage);
     }
     let partial = r.status() == StatusCode::PARTIAL_CONTENT;
@@ -158,44 +159,10 @@ pub(crate) async fn probe(c: &Client, url: &Url) -> Result<(Meta, Option<Respons
     Ok((meta, (!partial && !empty).then_some(r)))
 }
 
-fn expects_binary(url: &Url) -> bool {
+/// A web page is saved only when the link itself names one.
+fn names_a_page(url: &Url) -> bool {
     let Some((_, ext)) = url.path().rsplit_once('.') else { return false };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "zip"
-            | "7z"
-            | "rar"
-            | "gz"
-            | "xz"
-            | "bz2"
-            | "tar"
-            | "iso"
-            | "dmg"
-            | "pkg"
-            | "exe"
-            | "msi"
-            | "deb"
-            | "rpm"
-            | "apk"
-            | "pdf"
-            | "epub"
-            | "mp4"
-            | "mkv"
-            | "webm"
-            | "mov"
-            | "mp3"
-            | "m4a"
-            | "flac"
-            | "wav"
-            | "jpg"
-            | "jpeg"
-            | "png"
-            | "gif"
-            | "webp"
-            | "docx"
-            | "xlsx"
-            | "pptx"
-    )
+    matches!(ext.to_ascii_lowercase().as_str(), "html" | "htm" | "xhtml")
 }
 
 fn file_name(h: &HeaderMap, final_url: &Url, asked: &Url) -> String {

@@ -21,7 +21,7 @@ const ERRORS: Record<string, string> = {
   expired_link: "The link no longer works. Paste a new link to continue.",
   site_busy: "The site is busy. Try again later.",
   http_error: "The site reported an error.",
-  unexpected_page: "The site sent a web page instead of the file. You may need to sign in.",
+  unexpected_page: "This link opens a web page, not a file. Use the direct link to the file, or sign in if the site asks for it.",
   source_changed: "The file keeps changing on the site.",
   bad_range: "The site sent the wrong part of the file.",
   incomplete: "The connection kept ending early.",

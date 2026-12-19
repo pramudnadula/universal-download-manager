@@ -9,6 +9,9 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Queue, priorities, schedules, categories and library (automated tests).
 - Clear HLS and DASH. DRM-protected, encrypted and live streams are refused
   before any media is requested (automated tests and the real app).
+- Links to web pages are reported instead of saved, unless the link ends in
+  .html. Netflix, Prime Video and Disney+ links are refused with the DRM reason
+  (automated tests, not against the real sites).
 - Joining separate sound and video with FFmpeg 9.1: HLS with MP4 or TS pieces,
   and DASH. The joined file decodes to the same picture and sound as the
   pieces (automated tests on short H.264 and AAC samples, not the app's window).
