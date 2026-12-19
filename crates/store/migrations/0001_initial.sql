@@ -32,6 +32,7 @@ CREATE TABLE download_source (
   validator_kind TEXT CHECK (validator_kind IN ('etag','last_modified')),
   validator TEXT,
   supports_range INTEGER CHECK (supports_range IN (0,1)),
+  private_ok INTEGER NOT NULL DEFAULT 0 CHECK (private_ok IN (0,1)), -- user confirmed a local address
   secret_ref TEXT                     -- OS credential store entry holding cookies or headers
 ) STRICT;
 CREATE INDEX source_download ON download_source(download_id);
