@@ -1,7 +1,8 @@
 import { browser } from "wxt/browser";
-import { propose } from "../lib/app";
+import { inspect, propose } from "../lib/app";
+import { sync } from "../lib/button";
 import { scan } from "../lib/page";
-import { candidate, describe, isWebLink, mayTakeOver, type Reply } from "../lib/protocol";
+import { candidate, describe, isWebLink, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
 
@@ -35,6 +36,8 @@ function watchDownloads() {
 
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
+    // An update removes the scripts that were registered before.
+    void sync();
     browser.contextMenus.removeAll().then(() => browser.contextMenus.create({
       id: MENU, title: "Download with Universal Download Manager", contexts: ["link", "image", "video", "audio"],
     }));
@@ -52,6 +55,17 @@ export default defineBackground(() => {
     }
     await report(await propose(candidate(url, info.pageUrl, encrypted)));
   });
+  // The download button inside pages cannot reach the app by itself.
+  browser.runtime.onMessage.addListener((raw: unknown, sender, respond: (r: Reply) => void) => {
+    const ask = sender.id === browser.runtime.id && sender.tab ? parseAsk(raw) : undefined;
+    if (!ask) return;
+    const c = candidate(ask.url, sender.tab?.url, false);
+    void (ask.type === "inspect" ? inspect(c) : propose(c, undefined, ask.height)).then(respond);
+    return true;
+  });
   watchDownloads();
-  browser.permissions.onAdded.addListener(watchDownloads);
+  browser.permissions.onAdded.addListener(() => { watchDownloads(); void sync(); });
+  browser.permissions.onRemoved.addListener(() => void sync());
+  browser.runtime.onStartup.addListener(() => void sync());
+  browser.storage.local.onChanged.addListener((c) => { if (c.button) void sync(); });
 });
