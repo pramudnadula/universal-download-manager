@@ -18,7 +18,7 @@ use tokio::{
     sync::{Semaphore, broadcast},
 };
 use udm_core::DownloadId;
-use udm_service::{AddOptions, Added, Service};
+use udm_service::{AddOptions, Added, Qualities, Service};
 
 const MAX_CLIENTS: usize = 16;
 const MAX_WAITING: usize = 5;
@@ -119,10 +119,17 @@ impl Link {
                 Ok(ReplyBody::Ready { approved, app_version: env!("CARGO_PKG_VERSION").into() })
             }
             _ if !approved => Err(ErrorCode::NotApproved),
-            RequestBody::Propose { candidate, take_over } => {
+            RequestBody::Propose { candidate, take_over, max_height } => {
                 let key = format!("{}:{}:{request_id}", client.browser, client.extension_id);
-                self.propose(candidate, take_over.map(|t| t.total_bytes), key).await
+                self.propose(candidate, take_over.map(|t| t.total_bytes), max_height, key).await
             }
+            // Local addresses are refused here too, so an extension cannot use
+            // the app to look around the local network.
+            RequestBody::Inspect { candidate } => match self.0.service.qualities(candidate, false).await {
+                Ok(Qualities::Found { heights }) => Ok(ReplyBody::Qualities { heights }),
+                Ok(Qualities::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
+                Err(_) => Err(ErrorCode::Unreachable),
+            },
             RequestBody::Status { id } if mine.contains(&id) => match self.0.service.get(id) {
                 Ok(v) => Ok(ReplyBody::Status {
                     id,
@@ -151,6 +158,7 @@ impl Link {
         &self,
         candidate: udm_core::policy::Candidate,
         take_over: Option<Option<u64>>,
+        max_height: Option<u64>,
         key: String,
     ) -> Result<ReplyBody, ErrorCode> {
         if let Some(expected) = take_over
@@ -159,7 +167,7 @@ impl Link {
             return Err(ErrorCode::CannotTakeOver);
         }
         // Local addresses are never confirmed from the browser, only in the app.
-        let options = AddOptions { request_key: Some(key), ..Default::default() };
+        let options = AddOptions { request_key: Some(key), max_height, ..Default::default() };
         match self.0.service.add(candidate, options) {
             Ok(Added::Accepted { id }) => Ok(ReplyBody::Accepted { id }),
             Ok(Added::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),

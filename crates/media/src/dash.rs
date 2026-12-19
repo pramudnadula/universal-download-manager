@@ -83,6 +83,22 @@ fn parse(text: &[u8]) -> Option<Node> {
     (stack.is_empty() && root.children.len() == 1).then(|| root.children.remove(0))
 }
 
+/// The video heights on offer. The document must pass the same checks as for a
+/// download.
+pub fn heights(text: &[u8], base: &Url) -> Result<Vec<u64>, Refusal> {
+    read(text, base, None)?;
+    let mpd = parse(text).ok_or_else(unrecognised)?;
+    let sets = mpd.all("Period").flat_map(|p| p.all("AdaptationSet"));
+    let all = sets.flat_map(|set| {
+        set.all("Representation").filter_map(move |rep| {
+            let get = |k: &str| rep.attr(k).or(set.attr(k));
+            let mime = get("mimeType").or(get("contentType")).unwrap_or_default();
+            mime.starts_with("video").then(|| get("height")?.parse().ok()).flatten()
+        })
+    });
+    Ok(crate::sorted(all))
+}
+
 pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Plan, Refusal> {
     let mpd = parse(text).filter(|n| n.name == "MPD").ok_or_else(unrecognised)?;
     if let Some(p) = mpd.find_protection() {

@@ -140,6 +140,12 @@ impl HttpEngine {
         }
     }
 
+    /// Reads a small document once, for someone who waits for the answer.
+    pub async fn peek(&self, job: &ApprovedJob, max: usize) -> Result<(Url, Vec<u8>), EngineError> {
+        guard(job, job.url())?;
+        self.try_small(job, job.url(), max).await
+    }
+
     async fn try_small(&self, job: &ApprovedJob, url: &Url, max: usize) -> Result<(Url, Vec<u8>), EngineError> {
         let r = self.client(job).get(url.clone()).send().await?;
         http::check_status(&r)?;

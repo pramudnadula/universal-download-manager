@@ -32,6 +32,13 @@ pub enum RequestBody {
         /// Set when the browser is already downloading this file.
         #[serde(default)]
         take_over: Option<TakeOver>,
+        /// The quality the user picked, for streams.
+        #[serde(default)]
+        max_height: Option<u64>,
+    },
+    /// Asks which qualities a stream offers, without downloading it.
+    Inspect {
+        candidate: Candidate,
     },
     Status {
         id: DownloadId,
@@ -68,6 +75,9 @@ pub enum ReplyBody {
     Verdict {
         verdict: Verdict,
     },
+    Qualities {
+        heights: Vec<u64>,
+    },
     Status {
         id: DownloadId,
         state: DownloadState,
@@ -90,6 +100,8 @@ pub enum ErrorCode {
     Busy,
     /// The app could not get the same file, so the browser should keep it.
     CannotTakeOver,
+    /// The stream's list could not be read from the site.
+    Unreachable,
 }
 
 impl Reply {

@@ -68,6 +68,8 @@ export const minuteOf = (clock: string) => {
   const [h = 0, m = 0] = clock.split(":").map(Number);
   return h * 60 + m;
 };
+/** Streams may offer several qualities. */
+export const isStream = (url: string) => URL.canParse(url) && /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
 /** One link per line. Other text is ignored. */
 export const linksIn = (text: string) =>
   [...new Set(text.split(/\s+/).filter((t) => /^https?:\/\/\S+$/i.test(t)))];

@@ -61,6 +61,14 @@ pub(crate) fn unrecognised() -> Refusal {
     Refusal::new(Reason::UnrecognisedManifest)
 }
 
+/// Different video heights, best first.
+pub(crate) fn sorted(all: impl Iterator<Item = u64>) -> Vec<u64> {
+    let mut all: Vec<u64> = all.filter(|h| *h > 0).collect();
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    all.dedup();
+    all
+}
+
 const MAX_SEGMENTS: usize = 100_000;
 
 pub(crate) fn join(base: &Url, rel: &str) -> Result<Url, Refusal> {

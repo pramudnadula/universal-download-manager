@@ -190,8 +190,17 @@ impl Service {
         Ok(self.0.engine.fetch_segment(job, &s.url, s.range, to, stop, &count).await?)
     }
 
+    pub(crate) async fn heights(&self, job: &ApprovedJob) -> Result<Vec<u64>> {
+        let (base, text) = self.0.engine.peek(job, MAX_PLAYLIST).await?;
+        Ok(match job.kind() {
+            DownloadKind::Dash => dash::heights(&text, &base)?,
+            _ => hls::heights(&text, &base)?,
+        })
+    }
+
     async fn plan(&self, job: &ApprovedJob, stop: &CancellationToken) -> Result<Plan> {
-        let max = self.settings().max_height;
+        let chosen = self.store().setting(&format!("height.{}", job.id()))?;
+        let max = chosen.or(self.settings().max_height);
         let (base, text) = self.0.engine.fetch_small(job, job.url(), MAX_PLAYLIST, stop).await?;
         if job.kind() == DownloadKind::Dash {
             return Ok(dash::read(&text, &base, max)?);

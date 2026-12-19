@@ -14,8 +14,8 @@ use udm_link::{
     server::Link,
 };
 use udm_service::{
-    AddOptions, Added, CategoryRule, Destination, LibraryItem, Schedule, Service, ServiceError, Settings, StoreError,
-    View,
+    AddOptions, Added, CategoryRule, Destination, LibraryItem, Qualities, Schedule, Service, ServiceError, Settings,
+    StoreError, View,
     assistant::{AiProvider, Help, NewProvider},
     site_rules::RulesInfo,
 };
@@ -47,6 +47,10 @@ pub fn list_downloads(s: Svc) -> Reply<Vec<View>> {
 #[tauri::command(async)]
 pub fn add_download(s: Svc, candidate: Candidate, options: AddOptions) -> Reply<Added> {
     Ok(s.add(candidate, options)?)
+}
+#[tauri::command]
+pub async fn list_qualities(s: Svc<'_>, candidate: Candidate, private_confirmed: bool) -> Reply<Qualities> {
+    Ok(s.qualities(candidate, private_confirmed).await?)
 }
 #[tauri::command]
 pub async fn pause_download(s: Svc<'_>, id: DownloadId) -> Reply<()> {

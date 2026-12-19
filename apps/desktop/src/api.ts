@@ -12,6 +12,7 @@ export interface Download {
 export interface Progress { id: string; received: number; total: number | null; bytesPerSecond: number }
 export interface Verdict { decision: "allowed" | "needs_confirmation" | "refused"; reason: string; message: string }
 export type Added = { result: "accepted"; id: string } | { result: "not_allowed"; verdict: Verdict };
+export type Qualities = { result: "found"; heights: number[] } | { result: "not_allowed"; verdict: Verdict };
 export interface Settings {
   maxActive: number; connections: number; speedLimitBps: number; blockedHosts: string[]; verifyLibrary: boolean; maxHeight: number | null;
 }
@@ -41,11 +42,14 @@ export type AppEvent =
   | { type: "progress"; data: Progress[] };
 export interface AddOptions {
   destinationId?: number | null; name?: string | null; privateAddressConfirmed?: boolean; startPaused?: boolean; scheduleId?: number | null;
+  maxHeight?: number | null;
 }
 
 export const api = {
   list: () => invoke<Download[]>("list_downloads"),
   add: (url: string, options: AddOptions) => invoke<Added>("add_download", { candidate: { url, kind: "file" }, options }),
+  qualities: (url: string, privateConfirmed: boolean) =>
+    invoke<Qualities>("list_qualities", { candidate: { url, kind: "file" }, privateConfirmed }),
   pause: (id: string) => invoke<void>("pause_download", { id }),
   resume: (id: string) => invoke<void>("resume_download", { id }),
   cancel: (id: string) => invoke<void>("cancel_download", { id }),

@@ -69,6 +69,8 @@ pub struct AddOptions {
     pub private_address_confirmed: bool,
     pub start_paused: bool,
     pub schedule_id: Option<i64>,
+    /// Highest video height for this download. `None` uses the setting.
+    pub max_height: Option<u64>,
     /// The same key never creates a second download.
     #[serde(skip)]
     pub request_key: Option<String>,
@@ -79,6 +81,18 @@ pub struct AddOptions {
 pub enum Added {
     Accepted { id: DownloadId },
     NotAllowed { verdict: Verdict },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Qualities {
+    /// Video heights, best first. Empty when there is nothing to choose.
+    Found {
+        heights: Vec<u64>,
+    },
+    NotAllowed {
+        verdict: Verdict,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -279,6 +293,9 @@ impl Service {
                 if o.name.is_some() {
                     store.set_setting(&format!("name.{id}"), &true)?;
                 }
+                if let Some(h) = o.max_height {
+                    store.set_setting(&format!("height.{id}"), &h)?;
+                }
                 if o.schedule_id.is_some() {
                     store.set_download_schedule(id, o.schedule_id)?;
                 }
@@ -292,6 +309,30 @@ impl Service {
         };
         self.store().log_verdict(None, &origin, &verdict)?;
         Ok(Added::NotAllowed { verdict })
+    }
+
+    /// Reads which qualities a stream offers. Nothing is added or saved.
+    pub async fn qualities(&self, mut c: Candidate, private_confirmed: bool) -> Result<Qualities> {
+        c.url = c.url.trim().to_string();
+        if c.kind == DownloadKind::File {
+            c.kind = kind_of(&c.url);
+        }
+        let job = match policy::approve(DownloadId::new(), &c, &self.context(private_confirmed)) {
+            Ok(job) => job,
+            Err(verdict) => return Ok(Qualities::NotAllowed { verdict }),
+        };
+        if c.kind == DownloadKind::File {
+            return Ok(Qualities::Found { heights: vec![] });
+        }
+        match tokio::time::timeout(Duration::from_secs(15), self.heights(&job)).await {
+            Err(_) => Err(EngineError::Incomplete.into()),
+            Ok(Ok(heights)) => Ok(Qualities::Found { heights }),
+            Ok(Err(ServiceError::Refused(r))) => {
+                let verdict = r.protection.map_or_else(|| Verdict::refused(r.reason), Verdict::drm);
+                Ok(Qualities::NotAllowed { verdict })
+            }
+            Ok(Err(e)) => Err(e),
+        }
     }
 
     /// Checks that the app would get the same file as the browser. Sites that

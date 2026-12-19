@@ -105,6 +105,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             commands::list_downloads,
             commands::add_download,
+            commands::list_qualities,
             commands::pause_download,
             commands::resume_download,
             commands::cancel_download,

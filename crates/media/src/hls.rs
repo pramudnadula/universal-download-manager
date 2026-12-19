@@ -35,6 +35,18 @@ fn check_protection(text: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The video heights on offer. Empty when there is no choice. The list must
+/// pass the same checks as for a download.
+pub fn heights(text: &[u8], base: &Url) -> Result<Vec<u64>, Refusal> {
+    read(text, base, None)?;
+    Ok(match m3u8_rs::parse_playlist_res(text).map_err(|_| unrecognised())? {
+        Playlist::MasterPlaylist(m) => {
+            crate::sorted(m.variants.iter().filter(|v| !v.is_i_frame).filter_map(|v| v.resolution).map(|r| r.height))
+        }
+        Playlist::MediaPlaylist(_) => vec![],
+    })
+}
+
 pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Hls, Refusal> {
     let s = std::str::from_utf8(text).map_err(|_| unrecognised())?;
     if !s.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
@@ -173,6 +185,11 @@ mod tests {
             #EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1920x1080,AUDIO=\"s\"\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1280x720,AUDIO=\"s\"\nmid.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n";
         let Hls::Choice { main, audio } = go(m).unwrap() else { panic!() };
         assert_eq!((main.as_str(), audio.unwrap().as_str()), ("https://a.b/v/mid.m3u8", "https://a.b/v/en.m3u8"));
+        let base = Url::parse("https://a.b/v/list.m3u8").unwrap();
+        assert_eq!(heights(format!("#EXTM3U\n{m}").as_bytes(), &base).unwrap(), [1080, 720, 360]);
+        assert_eq!(heights(format!("#EXTM3U\n{VOD}").as_bytes(), &base).unwrap(), [0u64; 0]);
+        let locked = format!("#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"k\"\n{m}");
+        assert_eq!(heights(locked.as_bytes(), &base).unwrap_err().reason, Reason::EncryptedStream);
     }
 
     #[test]

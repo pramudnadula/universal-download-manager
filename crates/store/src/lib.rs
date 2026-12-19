@@ -335,6 +335,7 @@ impl Store {
 
     pub fn remove(&self, id: DownloadId) -> Result<()> {
         self.db.execute("DELETE FROM download WHERE id=?1", [id.to_string()])?;
+        self.db.execute("DELETE FROM setting WHERE key IN ('name.'||?1, 'height.'||?1)", [id.to_string()])?;
         Ok(())
     }
 

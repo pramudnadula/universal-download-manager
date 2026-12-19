@@ -57,6 +57,9 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     let r = b.ask(hello.clone()).await;
     assert_eq!((&r["type"], &r["approved"], &r["requestId"]), (&json!("ready"), &json!(false), &json!("1")));
     assert_eq!(b.ask(propose("2", "https://example.com/a.zip")).await["code"], "not_approved");
+    let look =
+        json!({"v":1,"requestId":"2a","type":"inspect","candidate":{"url":"https://example.com/a.m3u8","kind":"hls"}});
+    assert_eq!(b.ask(look).await["code"], "not_approved");
     assert!(s.list().unwrap().is_empty());
 
     let stranger = Client { browser: "chromium".into(), extension_id: "never-asked".into() };
@@ -76,6 +79,18 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     let mut drm = propose("5", "https://example.com/a.mp4");
     drm["candidate"]["encryptedMediaSeen"] = json!(true);
     assert_eq!(b.ask(drm).await["verdict"]["reason"], "drm_protected");
+
+    let inspect =
+        |id: &str, url: &str| json!({"v":1,"requestId":id,"type":"inspect","candidate":{"url":url,"kind":"hls"}});
+    assert_eq!(b.ask(inspect("5a", "http://127.0.0.1:9/a.m3u8")).await["verdict"]["reason"], "private_address");
+    assert_eq!(b.ask(inspect("5b", "https://example.invalid/a.m3u8")).await["code"], "unreachable");
+    assert!(s.list().unwrap().is_empty(), "looking at a stream adds nothing");
+    let picked = json!({"v":1,"requestId":"5c","type":"propose","maxHeight":360,"candidate":{"url":"https://example.invalid/a.m3u8","kind":"hls"}});
+    let id = b.ask(picked).await["id"].as_str().expect("accepted").to_string();
+    let saved: Option<u64> = Store::open(&dir.path().join("a.db")).unwrap().setting(&format!("height.{id}")).unwrap();
+    assert_eq!(saved, Some(360), "the picked quality is kept for this download");
+    s.remove(id.parse().unwrap()).await.unwrap();
+    assert!(s.list().unwrap().is_empty());
 
     s.set_settings(udm_service::Settings { max_active: 1, ..Default::default() }).unwrap();
     let r = b.ask(propose("6", "https://example.invalid/a.zip")).await;

@@ -144,6 +144,46 @@ async fn a_paused_stream_keeps_its_finished_segments() {
     assert_eq!(web.seen().len(), 1 + NAMES.len() - kept.len(), "only the playlist and the missing segments");
 }
 
+#[tokio::test]
+async fn the_chosen_quality_is_listed_and_downloaded() {
+    let (dir, web) = (tempfile::tempdir().unwrap(), site().await);
+    let list = String::from_utf8(fixture("media.m3u8")).unwrap();
+    text(&web, "/v/low.m3u8", &list.replace("4.m4s", "3.m4s"));
+    text(
+        &web,
+        "/v/all.m3u8",
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1920x1080\nmedia.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n",
+    );
+    text(&web, "/v/aes.m3u8", &list.replace("#EXTINF", "#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n#EXTINF"));
+    let s = open(dir.path());
+    let candidate = |path: &str| Candidate {
+        url: web.url(path),
+        kind: DownloadKind::File,
+        page_origin: None,
+        suggested_name: None,
+        encrypted_media_seen: false,
+    };
+    let Qualities::Found { heights } = s.qualities(candidate("/v/all.m3u8"), true).await.unwrap() else { panic!() };
+    assert_eq!(heights, [1080, 360]);
+    let reason = |q| match q {
+        Qualities::NotAllowed { verdict } => verdict.reason.code(),
+        q => panic!("{q:?}"),
+    };
+    assert_eq!(reason(s.qualities(candidate("/v/aes.m3u8"), true).await.unwrap()), "encrypted_stream");
+    web.clear_seen();
+    assert_eq!(reason(s.qualities(candidate("/v/all.m3u8"), false).await.unwrap()), "private_address");
+    assert!(web.seen().is_empty(), "a local address is not contacted without confirmation");
+    assert!(s.list().unwrap().is_empty());
+
+    for (max_height, last) in [(Some(360), "3.m4s"), (Some(1080), "4.m4s"), (None, "4.m4s")] {
+        let o = AddOptions { private_address_confirmed: true, max_height, ..Default::default() };
+        let Added::Accepted { id } = s.add(candidate("/v/all.m3u8"), o).unwrap() else { panic!() };
+        let v = done(&s, id).await;
+        let want: Vec<u8> = ["init.mp4", "1.m4s", "2.m4s", "3.m4s", last].iter().flat_map(|n| fixture(n)).collect();
+        assert!(std::fs::read(v.path).unwrap() == want, "{max_height:?} {:?}", v.error_detail);
+    }
+}
+
 /// What FFmpeg decodes from one track of a file, as a checksum.
 fn decoded(file: &Path, track: &str) -> String {
     let o = std::process::Command::new(std::env::var_os("UDM_FFMPEG").unwrap_or("ffmpeg".into()))
