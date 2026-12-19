@@ -72,7 +72,7 @@ export function describe(r: Reply): string {
   }
 }
 
-const MEDIA = /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|ogg|flac|wav)$/i;
+export const MEDIA = /\.(m3u8|mpd|mp4|m4v|webm|mov|mp3|m4a|ogg|flac|wav)$/i;
 
 export function isWebLink(url: string | undefined): url is string {
   return !!url && /^https?:\/\//i.test(url);
@@ -85,16 +85,6 @@ export function kindOf(url: string): Candidate["kind"] {
 export function mediaLinks(urls: string[]): string[] {
   return [...new Set(urls)].filter((u) => isWebLink(u) && URL.canParse(u) && MEDIA.test(new URL(u).pathname));
 }
-/** What to offer: streams first, then files. While a page plays a stream, its
- *  other media files are mostly pieces, so only those in a player count. */
-export function pick(seen: string[], playing: string[]): string[] {
-  // Known websites do not let the app save their videos, also inside other pages.
-  const free = (urls: string[]) => mediaLinks(urls).filter((u) => !ownerOf(u));
-  const all = free([...seen, ...playing]), players = free(playing);
-  const streams = all.filter((u) => kindOf(u) !== "file");
-  return [...streams, ...(streams.length ? players.filter((u) => kindOf(u) === "file") : all)].slice(0, 20);
-}
-
 /** Websites the app knows. The app's own modules decide; a test there keeps
  *  this list equal to them. */
 export interface KnownSite { name: string; drm: boolean; hosts: string[]; media: string[] }
@@ -135,20 +125,28 @@ export function nothingFound(page: { streamed: boolean; frames: boolean }, allSi
 }
 
 /** A request from the download button inside a page. Pages are not trusted. */
-export type Ask = { type: "inspect"; url: string } | { type: "add"; url: string; height?: number };
+export type Ask = { type: "known"; start: number } | { type: "inspect"; url: string } | { type: "add"; url: string; height?: number };
 export function parseAsk(raw: unknown): Ask | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const r = raw as Record<string, unknown>;
-  if (typeof r.url !== "string" || mediaLinks([r.url]).length !== 1) return undefined;
+  if (r.type === "known") return typeof r.start === "number" && Number.isFinite(r.start) ? { type: "known", start: r.start } : undefined;
+  if (typeof r.url !== "string" || !isWebLink(r.url) || !URL.canParse(r.url)) return undefined;
   if (r.type === "inspect") return { type: "inspect", url: r.url };
   if (r.type !== "add") return undefined;
   if (r.height === undefined) return { type: "add", url: r.url };
   return Number.isInteger(r.height) && (r.height as number) > 0 ? { type: "add", url: r.url, height: r.height as number } : undefined;
 }
+/** The type of a link that a page may ask for: one this tab loaded as media, or
+ *  at least one that is named like media. */
+export function kindFor(url: string, seen: { role: string } | undefined): Candidate["kind"] | undefined {
+  if (seen?.role === "hls" || seen?.role === "dash") return seen.role;
+  if (seen?.role === "file" || seen?.role === "fetched") return "file";
+  return !seen && mediaLinks([url]).length ? kindOf(url) : undefined;
+}
 
-export function candidate(url: string, page: string | undefined, encryptedMediaSeen: boolean): Candidate {
+export function candidate(url: string, page: string | undefined, encryptedMediaSeen: boolean, kind = kindOf(url)): Candidate {
   return {
-    url, kind: kindOf(url), encryptedMediaSeen,
+    url, kind, encryptedMediaSeen,
     // Only the site, so the app never learns which page was open.
     ...(isWebLink(page) && { pageOrigin: new URL(page).origin }),
   };

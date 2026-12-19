@@ -2,7 +2,8 @@ import { browser } from "wxt/browser";
 import { inspect, propose } from "../lib/app";
 import { sync } from "../lib/button";
 import { scan } from "../lib/page";
-import { candidate, describe, isWebLink, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
+import { forget, forgetAll, known, ofDocument, watchResponses } from "../lib/register";
+import { candidate, describe, isWebLink, kindFor, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
 
@@ -56,16 +57,27 @@ export default defineBackground(() => {
     await report(await propose(candidate(url, info.pageUrl, encrypted)));
   });
   // The download button inside pages cannot reach the app by itself.
-  browser.runtime.onMessage.addListener((raw: unknown, sender, respond: (r: Reply) => void) => {
-    const ask = sender.id === browser.runtime.id && sender.tab ? parseAsk(raw) : undefined;
+  browser.runtime.onMessage.addListener((raw: unknown, sender, respond: (r: unknown) => void) => {
+    const tab = sender.id === browser.runtime.id ? sender.tab : undefined, ask = tab?.id === undefined ? undefined : parseAsk(raw);
     if (!ask) return;
-    const c = candidate(ask.url, sender.tab?.url, false);
-    void (ask.type === "inspect" ? inspect(c) : propose(c, undefined, ask.height)).then(respond);
+    const answer = async (): Promise<unknown> => {
+      const id = tab!.id!;
+      if (ask.type === "known") return ofDocument(id, sender.frameId ?? 0, (sender as { documentId?: string }).documentId, ask.start);
+      const kind = kindFor(ask.url, await known(id, ask.url));
+      if (!kind) return { type: "error", code: "reload_page" } satisfies Reply;
+      const c = candidate(ask.url, tab!.url, false, kind);
+      return ask.type === "inspect" ? inspect(c) : propose(c, undefined, ask.height);
+    };
+    void answer().then(respond, () => respond({ type: "error", code: "failed" }));
     return true;
   });
   watchDownloads();
-  browser.permissions.onAdded.addListener(() => { watchDownloads(); void sync(); });
+  watchResponses();
+  browser.tabs.onRemoved.addListener(forget);
+  browser.permissions.onAdded.addListener(() => { watchDownloads(); watchResponses(); void sync(); });
   browser.permissions.onRemoved.addListener(() => void sync());
   browser.runtime.onStartup.addListener(() => void sync());
-  browser.storage.local.onChanged.addListener((c) => { if (c.button) void sync(); });
+  browser.storage.local.onChanged.addListener((c) => { if (!c.button) return;
+    if (c.button.newValue !== true) forgetAll();
+    void sync(); });
 });

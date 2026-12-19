@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { candidate, describe, length, mayTakeOver, mediaLinks, nothingFound, ownerOf, parseAsk, parseReply, pick, reportLink, siteOf, sorry } from "./protocol";
+import { candidate, describe, kindFor, length, mayTakeOver, mediaLinks, nothingFound, ownerOf, parseAsk, parseReply, reportLink, siteOf, sorry } from "./protocol";
 
 test("only a matching, complete reply counts as accepted", () => {
   const ok = { v: 1, requestId: "a", type: "accepted", id: "x" };
@@ -26,19 +26,12 @@ test("private windows, small files and local data stay in the browser", () => {
 test("a local address is confirmed in the app", () => {
   expect(describe({ type: "verdict", decision: "needs_confirmation", message: "Local." })).toBe("Local. Add the link in the app to confirm.");
 });
-test("streams come first and hide their own pieces", () => {
-  const seen = ["https://a.b/seg1.mp4", "https://a.b/master.m3u8", "https://a.b/seg2.mp4"];
-  expect(pick(seen, ["blob:https://a.b/1"])).toEqual(["https://a.b/master.m3u8"]);
-  expect(pick(seen, ["https://a.b/trailer.mp4"])).toEqual(["https://a.b/master.m3u8", "https://a.b/trailer.mp4"]);
-  expect(pick([], ["https://a.b/v.mp4"])).toEqual(["https://a.b/v.mp4"]);
-});
 test("knows websites whose videos the app may not save", () => {
   expect(siteOf("https://www.youtube.com/watch?v=1")?.name).toBe("YouTube");
   expect(siteOf("https://youtu.be/1")?.name).toBe("YouTube");
   expect(sorry(siteOf("https://www.netflix.com/watch/1")!)).toContain("DRM");
   for (const ok of ["https://notyoutube.com/", "https://youtube.com.a.b/", "chrome://extensions", undefined]) expect(siteOf(ok)).toBeUndefined();
   expect(ownerOf("https://video.twimg.com/a.mp4")?.name).toBe("X");
-  expect(pick(["https://vod.vimeocdn.com/a/master.m3u8", "https://a.b/own.mp4"], [])).toEqual(["https://a.b/own.mp4"]);
 });
 test("explains when nothing was found", () => {
   expect(nothingFound({ streamed: true, frames: true }, false)).toContain("in pieces");
@@ -61,12 +54,18 @@ test("reads a website's description strictly", () => {
   for (const bad of [null, {}, { ...site, drm: "no" }, { ...site, message: 1 }]) expect(read(bad)).toEqual({ type: "site", site: undefined });
   expect([length(65), length(3723.4)]).toEqual(["1:05", "1:02:03"]);
 });
-test("a page can only ask for media links", () => {
+test("a page can only ask for media that its tab loaded", () => {
   expect(parseAsk({ type: "add", url: "https://a.b/s.m3u8", height: 720 })).toEqual({ type: "add", url: "https://a.b/s.m3u8", height: 720 });
   expect(parseAsk({ type: "inspect", url: "https://a.b/s.mpd", extra: 1 })).toEqual({ type: "inspect", url: "https://a.b/s.mpd" });
-  for (const bad of [null, "add", { type: "add" }, { type: "hello", url: "https://a.b/s.mpd" }, { type: "add", url: "https://a.b/run.exe" },
+  expect(parseAsk({ type: "known", start: 5 })).toEqual({ type: "known", start: 5 });
+  for (const bad of [null, "add", { type: "add" }, { type: "hello", url: "https://a.b/s.mpd" }, { type: "known", start: "5" },
     { type: "add", url: "file:///a.mp4" }, { type: "add", url: "https://a.b/s.m3u8", height: "720" }, { type: "add", url: "https://a.b/s.m3u8", height: -1 }])
     expect(parseAsk(bad)).toBeUndefined();
+  expect(kindFor("https://a.b/stream?id=1", { role: "hls" })).toBe("hls");
+  expect(kindFor("https://a.b/clip", { role: "file" })).toBe("file");
+  expect(kindFor("https://a.b/s.mpd", undefined)).toBe("dash");
+  for (const [url, seen] of [["https://a.b/run.exe", undefined], ["https://a.b/seg1.mp4", { role: "piece" }], ["https://a.b/v.mp4", { role: "blocked" }]] as const)
+    expect(kindFor(url, seen)).toBeUndefined();
 });
 test("reads qualities strictly", () => {
   const ok = { v: 1, requestId: "a", type: "qualities", heights: [1080, 720] };

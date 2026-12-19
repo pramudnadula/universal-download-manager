@@ -1,7 +1,8 @@
 import { browser } from "wxt/browser";
 import { describeSite, hello, inspect, propose } from "../../lib/app";
-import { allowed, isOn, SITES } from "../../lib/button";
+import { allowed, isOn, WATCHING } from "../../lib/button";
 import { showLinks } from "../../lib/list";
+import type { Offer } from "../../lib/media";
 import { scan } from "../../lib/page";
 import { showPanel, type Panel } from "../../lib/panel";
 import { candidate, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
@@ -40,11 +41,11 @@ async function find() {
   let found;
   try { found = await scan(tab.id); } catch { $("note").textContent = "This page cannot be read."; return; }
   const { title } = tab, { seconds, poster: picture } = found;
-  if (found.encrypted) {
+  if (found.encrypted && !found.offers.length) {
     $("note").textContent = "";
     return show({ title, state: "Protected by DRM", text: "This page plays DRM-protected media, which the app does not download." });
   }
-  if (!found.links.length) {
+  if (!found.offers.length) {
     const known = found.known ? siteOf(found.known) ?? ownerOf(found.known) : undefined;
     if (known) return showKnown(found.known!, known, title);
     const url = reportLink(tab.url);
@@ -55,14 +56,19 @@ async function find() {
     });
   }
   $("note").textContent = "";
-  show({ title, seconds, picture, state: "Media found", text: "The app checks each link before it downloads." });
-  const c = (url: string) => candidate(url, tab.url, false);
-  showLinks($("links"), $("note"), found.links, {
-    inspect: (url) => inspect(c(url)),
-    add: (url, height) => propose(c(url), undefined, height),
+  show({ title, seconds, picture, state: "Media found", text: found.sure ? "The app checks each link before it downloads."
+    : "This page has several videos. The extension cannot tell which stream belongs to which, so check the name." });
+  const c = (o: Offer) => candidate(o.url, tab.url, false, o.kind);
+  showLinks($("links"), $("note"), found.offers, {
+    inspect: (o) => inspect(c(o)),
+    add: (o, height) => propose(c(o), undefined, height),
   });
 }
+// Somebody may have turned on the button before it needed this permission.
+let missing = false;
+void Promise.all([isOn(), browser.permissions.contains(WATCHING)]).then(([on, all]) => { missing = on && !all; });
 $("find").addEventListener("click", async () => {
+  if (missing) void browser.permissions.request(WATCHING).catch(() => {});
   const b = $<HTMLButtonElement>("find");
   b.disabled = true;
   try { await find(); } finally { b.disabled = false; }
@@ -74,8 +80,8 @@ button.addEventListener("change", async () => {
   const on = button.checked;
   // Saved first, because the browser may close this window to ask the user.
   void browser.storage.local.set({ button: on });
-  if (!on) { await browser.permissions.remove({ origins: SITES }); $("button-note").textContent = ""; return; }
-  if (!(await browser.permissions.request({ origins: SITES }))) {
+  if (!on) { await browser.permissions.remove(WATCHING); $("button-note").textContent = ""; return; }
+  if (!(await browser.permissions.request(WATCHING))) {
     button.checked = false;
     await browser.storage.local.set({ button: false });
     return;

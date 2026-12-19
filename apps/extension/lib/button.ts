@@ -4,6 +4,8 @@ import { SKIPPED } from "./protocol";
 export const SITES = ["http://*/*", "https://*/*"];
 const ID = "video-button";
 
+/** The second one lets the extension see the type of each response. */
+export const WATCHING = { origins: SITES, permissions: ["webRequest" as const] };
 export const allowed = () => browser.permissions.contains({ origins: SITES });
 export async function isOn(): Promise<boolean> {
   const { button } = await browser.storage.local.get("button");

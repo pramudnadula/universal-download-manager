@@ -1,7 +1,9 @@
 import { browser } from "wxt/browser";
+import { PageMedia, shared, type View } from "../lib/engine";
 import { showLinks, type Actions } from "../lib/list";
-import type { Watched } from "../lib/page";
-import { mediaLinks, pick, type Ask, type Reply } from "../lib/protocol";
+import type { Item } from "../lib/media";
+import type { Reply } from "../lib/protocol";
+import type { News } from "../lib/register";
 
 const STYLE = `
   :host { all: initial; }
@@ -17,100 +19,112 @@ const STYLE = `
   .choices { display: flex; flex-wrap: wrap; gap: 6px; } .choices button { background: #0f766e; } .choices button:hover { background: #115e59; }
 `;
 
-/** Runs in pages only after the user turned on the download button. It sends
- *  nothing until the user clicks, and then only the chosen link. */
-export default defineUnlistedScript(() => {
-  const shared = globalThis as { udmWatched?: Watched };
-  if (shared.udmWatched) return;
-  const watched: Watched = (shared.udmWatched = { seen: new Map(), encrypted: false });
-  let off = false, video: HTMLVideoElement | undefined, shown: string[] = [];
+const send = async (ask: object): Promise<Reply> => {
+  try { return await browser.runtime.sendMessage(ask); } catch { return { type: "error", code: "reload_page" }; }
+};
+const act: Actions = {
+  inspect: ({ url }) => send({ type: "inspect", url }),
+  add: ({ url }, height) => send({ type: "add", url, ...(height && { height }) }),
+};
+const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
+  Object.assign(document.createElement(tag), { className, textContent: text });
 
-  const host = document.createElement("div"), root = host.attachShadow({ mode: "closed" });
-  const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
-    Object.assign(document.createElement(tag), { className, textContent: text });
-  const style = make("style", "", STYLE), box = make("div", "box"), bar = make("div", "bar"), menu = make("div", "menu");
-  const open = make("button", "", "Download"), close = make("button", "", "\u00d7");
-  const list = make("ul"), note = make("p");
-  open.setAttribute("aria-expanded", "false");
-  close.setAttribute("aria-label", "Hide the download button on this page");
-  note.setAttribute("role", "status");
-  menu.hidden = true;
-  bar.append(open, close); menu.append(list, note); box.append(bar, menu); root.append(style, box);
+/** The button and the list of one player. */
+class Button {
+  private readonly host = document.createElement("div");
+  private readonly menu = make("div", "menu");
+  private readonly open = make("button", "", "Download");
+  private readonly list = make("ul");
+  private readonly note = make("p");
+  private view: View = { offers: [], sure: true };
+  private shown = "";
 
-  // Only real clicks count, and the player below must not react to them.
-  for (const type of ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "keyup"]) {
-    root.addEventListener(type, (e) => { if (!e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
-    host.addEventListener(type, (e) => e.stopPropagation());
+  constructor(hide: () => void) {
+    const root = this.host.attachShadow({ mode: "closed" }), box = make("div", "box"), bar = make("div", "bar"), close = make("button", "", "\u00d7");
+    this.open.setAttribute("aria-expanded", "false");
+    close.setAttribute("aria-label", "Hide the download buttons on this page");
+    this.note.setAttribute("role", "status");
+    this.menu.hidden = true;
+    bar.append(this.open, close); this.menu.append(this.list, this.note); box.append(bar, this.menu);
+    root.append(make("style", "", STYLE), box);
+    // Only real clicks count, and the player below must not react to them.
+    for (const type of ["click", "dblclick", "mousedown", "mouseup", "pointerdown", "pointerup", "keydown", "keyup"]) {
+      root.addEventListener(type, (e) => { if (!e.isTrusted) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+      this.host.addEventListener(type, (e) => e.stopPropagation());
+    }
+    this.open.addEventListener("click", () => {
+      if (this.menu.hidden) {
+        this.note.textContent = this.view.sure ? "" : "This page has several videos, so check the name.";
+        showLinks(this.list, this.note, this.view.offers, act);
+      }
+      this.expand(this.menu.hidden === true);
+    });
+    box.addEventListener("keydown", (e) => { if (e.key === "Escape") { this.expand(false); this.open.focus(); } });
+    close.addEventListener("click", hide);
   }
-  const send = async (ask: Ask): Promise<Reply> => {
-    try { return await browser.runtime.sendMessage(ask); } catch { return { type: "error", code: "reload_page" }; }
-  };
-  const act: Actions = {
-    inspect: (url) => send({ type: "inspect", url }),
-    add: (url, height) => send({ type: "add", url, ...(height && { height }) }),
-  };
-  const expand = (yes: boolean) => { menu.hidden = !yes; open.setAttribute("aria-expanded", String(yes)); };
-  open.addEventListener("click", () => {
-    if (menu.hidden) { note.textContent = ""; showLinks(list, note, shown, act); }
-    expand(menu.hidden === true);
-  });
-  box.addEventListener("keydown", (e) => { if (e.key === "Escape") { expand(false); open.focus(); } });
-  close.addEventListener("click", () => stop());
+  private expand(yes: boolean) { this.menu.hidden = !yes; this.open.setAttribute("aria-expanded", String(yes)); }
+  offer(view: View) {
+    const now = JSON.stringify(view.offers.map((o) => o.url));
+    this.view = view;
+    if (now !== this.shown) { this.shown = now; this.expand(false); }
+  }
+  place(r: DOMRect) {
+    const shown = r.bottom >= 60 && r.top <= innerHeight - 40;
+    this.host.style.cssText = `all:initial;position:fixed;z-index:2147483647;display:${shown ? "block" : "none"};top:${Math.max(8, r.top + 8)}px;right:${Math.max(8, document.documentElement.clientWidth - r.right + 8)}px`;
+    if (!this.host.isConnected) document.documentElement.append(this.host);
+  }
+  remove() { this.host.remove(); }
+}
 
-  const area = (v: HTMLVideoElement) => { const r = v.getBoundingClientRect(); return r.width >= 200 && r.height >= 110 ? r.width * r.height : 0; };
-  const sources = () => [...document.querySelectorAll<HTMLMediaElement>("video, audio")]
-    .flatMap((p) => [p.currentSrc, ...[...p.querySelectorAll("source")].map((s) => s.src)]);
+/** Runs in pages only after the user turned on the download button. It sends
+ *  nothing to the app until the user clicks, and then only the chosen link. */
+export default defineUnlistedScript(() => {
+  if (shared.udmMedia) return;
+  const buttons = new Map<HTMLMediaElement, Button>();
+  let off = false, waiting = false;
 
+  const visible = (e: HTMLMediaElement) => {
+    const r = e.getBoundingClientRect();
+    return e instanceof HTMLVideoElement && r.width >= 200 && r.height >= 110 && (e.checkVisibility?.({ visibilityProperty: true, opacityProperty: true }) ?? true) ? r : undefined;
+  };
   function draw() {
     if (off) return;
-    const videos = [...document.querySelectorAll("video")];
-    watched.encrypted ||= videos.some((v) => v.mediaKeys !== null);
-    video = videos.filter(area).sort((a, b) => area(b) - area(a))[0];
-    const links = video && !watched.encrypted ? pick([...watched.seen.keys()], sources()) : [];
-    if (links.join("\n") !== shown.join("\n")) { shown = links; expand(false); }
-    if (!video || !links.length) { host.remove(); return; }
-    const r = video.getBoundingClientRect();
-    host.style.cssText = `all:initial;position:fixed;z-index:2147483647;top:${Math.max(8, r.top + 8)}px;right:${Math.max(8, document.documentElement.clientWidth - r.right + 8)}px`;
-    host.hidden = r.bottom < 60 || r.top > innerHeight - 40;
-    host.style.display = host.hidden ? "none" : "block";
-    if (!host.isConnected) document.documentElement.append(host);
+    const taken: DOMRect[] = [];
+    const wanted = [...media.players].flatMap(([e, p]) => { const r = p.view.offers.length ? visible(e) : undefined; return r ? [{ e, r, view: p.view }] : []; });
+    // Players on top of each other, such as an advert, get one button.
+    wanted.sort((a, b) => Number(a.e.paused) - Number(b.e.paused));
+    const keep = wanted.filter(({ r }) => {
+      if (taken.some((t) => Math.abs(t.top - r.top) < 40 && Math.abs(t.right - r.right) < 120)) return false;
+      taken.push(r); return true;
+    }).slice(0, 12);
+    for (const [e, b] of buttons) if (!keep.some((k) => k.e === e)) { b.remove(); buttons.delete(e); size.unobserve(e); }
+    for (const { e, r, view } of keep) {
+      let b = buttons.get(e);
+      if (!b) { buttons.set(e, b = new Button(stop)); size.observe(e); }
+      b.offer(view); b.place(r);
+    }
   }
-  let waiting = false;
   const redraw = () => {
     if (waiting || off) return;
     waiting = true;
     requestAnimationFrame(() => { waiting = false; draw(); });
   };
-
-  const record = (urls: string[]) => {
-    for (const u of mediaLinks(urls)) if (watched.seen.size < 200 && !watched.seen.has(u)) watched.seen.set(u, performance.now());
-    redraw();
-  };
-  const observer = new PerformanceObserver((l) => record(l.getEntries().map((e) => e.name)));
-  observer.observe({ type: "resource", buffered: true });
-  const locked = () => { watched.encrypted = true; redraw(); };
-  // On sites that change the video without a new page, older links are wrong.
-  // Without a new address it may be an advert, so the links stay.
-  let address = location.href;
-  const emptied = () => {
-    if (location.href !== address) {
-      address = location.href;
-      for (const [u, at] of watched.seen) if (performance.now() - at > 3000) watched.seen.delete(u);
-    }
-    watched.encrypted = false;
-    redraw();
-  };
   const size = new ResizeObserver(redraw);
-  const started = (e: Event) => { if (e.target instanceof HTMLVideoElement) size.observe(e.target); redraw(); };
-  document.addEventListener("encrypted", locked, true);
-  document.addEventListener("emptied", emptied, true);
-  for (const t of ["loadedmetadata", "play", "playing"]) document.addEventListener(t, started, true);
+  const media = (shared.udmMedia = new PageMedia(redraw));
+  const heard = (m: News) => { if (m?.type === "media") media.add(m.items); };
+  browser.runtime.onMessage.addListener(heard);
   for (const t of ["scroll", "resize"]) addEventListener(t, redraw, { capture: true, passive: true });
+  media.start();
+  void browser.runtime.sendMessage({ type: "known", start: performance.timeOrigin })
+    .then((items: unknown) => { if (Array.isArray(items)) media.add(items as Item[]); }, () => {});
 
   function stop() {
     off = true;
-    host.remove(); observer.disconnect(); size.disconnect();
+    for (const b of buttons.values()) b.remove();
+    buttons.clear(); size.disconnect();
     for (const t of ["scroll", "resize"]) removeEventListener(t, redraw, { capture: true });
   }
-  browser.storage.local.onChanged.addListener((c) => { if (c.button && c.button.newValue !== true) stop(); });
+  browser.storage.local.onChanged.addListener((c) => {
+    if (c.button && c.button.newValue !== true) { stop(); media.stop(); browser.runtime.onMessage.removeListener(heard); }
+  });
 });

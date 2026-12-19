@@ -11,7 +11,7 @@ export default defineConfig({
     // No access to websites is asked for at first. activeTab covers only the page
     // you act on. The download button on videos needs the optional access below.
     permissions: ["nativeMessaging", "contextMenus", "activeTab", "scripting", "storage"],
-    optional_permissions: ["downloads"],
+    optional_permissions: ["downloads", "webRequest"],
     optional_host_permissions: ["http://*/*", "https://*/*"],
     icons: { 32: "icon-32.png", 128: "icon-128.png" },
     ...(browser === "firefox"
