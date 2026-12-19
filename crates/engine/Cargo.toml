@@ -1,0 +1,22 @@
+[package]
+name = "udm-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+futures-util = "0.3.34"
+httpdate = "1.0.4"
+percent-encoding = "2.3.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["stream", "rustls", "http2"] }
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tokio = { version = "1.54.2", features = ["fs", "io-util", "macros", "rt-multi-thread", "sync", "time", "net"] }
+tokio-util = "0.7.20"
+udm-core = { version = "0.1.0", path = "../core" }
+url = "2.5.9"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["test-util"] }
+udm-testserver = { path = "../testserver" }
