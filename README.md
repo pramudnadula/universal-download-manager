@@ -14,12 +14,15 @@ and what is missing.
 - Saves unprotected HLS and DASH video streams.
 - Finds media on a page and takes links from your browser, after you allow the
   extension in the app.
+- Can show a download button on videos, if you turn it on in the extension.
+- Lets you choose a quality, such as 1080p or 720p, when a stream offers several.
 - Shows everything you downloaded in a searchable library.
 - Can explain failed downloads with an optional assistant. It is off until you
   turn it on, and sends only the kinds of data you allow.
 
 It does not download DRM-protected, encrypted or live streams, so it does not
-work with Netflix, Prime Video or Disney+. It contains no decryption code.
+work with Netflix, Prime Video or Disney+. It does not download from YouTube
+either, because YouTube does not offer its videos as files. It contains no decryption code.
 Download only files that you are allowed to.
 
 ## Download
@@ -53,6 +56,12 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 3. Choose **Load unpacked** and pick the `chrome-mv3` folder.
 4. In the app's settings, choose **Connect** next to your browser.
 5. Click the extension's icon, then allow it when the app asks.
+
+**Download button on videos (optional):** click the extension's icon and turn on
+**Show a download button on videos**. Your browser asks you to let the extension
+read the websites you visit. The extension uses this to notice video links. It
+keeps them only in the open page, and sends a link to the app only when you click
+it. Turning the option off removes the permission.
 
 ## Build it yourself
 

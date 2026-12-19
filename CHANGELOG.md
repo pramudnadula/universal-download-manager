@@ -1,5 +1,15 @@
 # Changelog
 
+## Not released yet
+
+- New: an optional download button on videos. It is off until you turn it on in
+  the extension, because it needs permission to read the websites you visit.
+- With the button on, the extension also finds players that come from another
+  site, and links it missed before on long pages.
+- New: choose a quality, such as 1080p or 720p, in the extension or the app.
+- The extension now explains why videos on YouTube, Netflix, Prime Video and
+  Disney+, or videos played in pieces, cannot be saved.
+
 ## 0.1.1
 
 Separate downloads for each kind of computer. The app works the same as 0.1.0.

@@ -20,6 +20,13 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - The extension in Brave 157 with a temporary profile: connection, approval in
   the app, finding a video on a page, and the app's answer.
   Adding a download from the extension was tested only with automated tests.
+- The download button on videos, the list of qualities and the messages for
+  YouTube and DRM pages, with the real extension in hidden Chrome and a local
+  test site. This includes a player from another site inside a page. The real app
+  received and kept the chosen quality. Because the app refuses local addresses
+  from the extension, the test supplied the list of qualities. Reading a
+  stream's qualities and saving the chosen one have their own automated tests.
+- Choosing a quality in the app's window, with stand-in answers from the app.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.
 
@@ -32,7 +39,9 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - The app for Intel Macs. It is built on a Mac with Apple silicon and was never
   opened on an Intel Mac.
 - Linux.
-- Chrome, Edge and Firefox with the real extension.
+- Edge and Firefox with the real extension.
+- The browser's own question when the download button is turned on, and the
+  button on real video sites. Players that hide their links are not found.
 - Joining WebM tracks, and other video or sound formats.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
