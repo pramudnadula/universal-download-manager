@@ -1,8 +1,80 @@
-# Universal Download Manager (working name)
+# Universal Download Manager
 
-An independent, open-source download manager for the desktop. It is a new
-codebase, not a fork. It is an early version: see [docs/status.md](docs/status.md)
-for what was tested and what is missing.
+A free, open-source download manager for Mac and Windows, with a browser
+extension. It is written from scratch and is not a fork of another app.
+
+This is an early version. [docs/status.md](docs/status.md) lists what was tested
+and what is missing.
+
+## What it does
+
+- Downloads files in several parts at once, and can pause, resume and retry.
+- Keeps a queue with priorities, schedules, speed limits and categories.
+- Saves unprotected HLS and DASH video streams.
+- Finds media on a page and takes links from your browser, after you allow the
+  extension in the app.
+- Shows everything you downloaded in a searchable library.
+- Can explain failed downloads with an optional assistant. It is off until you
+  turn it on, and sends only the kinds of data you allow.
+
+It does not download DRM-protected, encrypted or live streams, so it does not
+work with Netflix, Prime Video or Disney+. It contains no decryption code.
+Download only files that you are allowed to.
+
+## Install
+
+Get the files from the
+[latest release](https://github.com/pramudnadula/universal-download-manager/releases/latest).
+The app is not signed with a paid developer certificate, so your computer warns
+you the first time.
+
+**Windows 10 or 11 (64-bit):** run the file that ends in `windows-x64-setup.exe`.
+If SmartScreen appears, choose **More info**, then **Run anyway**.
+
+**Mac with Apple silicon:** open the file that ends in `macos-arm64.zip` and move
+the app to Applications. Open it once. If the Mac blocks it, go to **System
+Settings > Privacy & Security** and choose **Open Anyway**.
+
+**FFmpeg (optional):** streams with separate sound and video need
+[FFmpeg](https://ffmpeg.org). On Windows run `winget install ffmpeg`, on a Mac
+`brew install ffmpeg`. Everything else works without it.
+
+### Add the browser extension
+
+1. Unpack the file that ends in `chrome-extension.zip` into a folder you will keep.
+2. Open `chrome://extensions`, `brave://extensions` or `edge://extensions` and
+   turn on **Developer mode**.
+3. Choose **Load unpacked** and pick the `chrome-mv3` folder.
+4. In the app's settings, choose **Connect** next to your browser.
+5. Click the extension's icon, then allow it when the app asks.
+
+## Build it yourself
+
+You need Rust, Node.js 22 and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```bash
+npm ci --prefix apps/desktop
+npm ci --prefix apps/extension
+npm --prefix apps/desktop run bundle:debug
+npm --prefix apps/extension run build
+```
+
+The app is placed in `target/debug/bundle`, and the extension in
+`apps/extension/dist/chrome-mv3`. Load that folder, not `apps/extension`, which
+holds only the source.
+
+## Test
+
+```bash
+cargo test --workspace
+npm --prefix apps/desktop test
+npm --prefix apps/extension test
+```
+
+Without FFmpeg, the test for joining sound and video only checks the message.
+
+## Folders
 
 | Folder | Purpose |
 | --- | --- |
@@ -18,37 +90,14 @@ for what was tested and what is missing.
 | `crates/assist` | Optional assistant |
 | `crates/testserver` | Local server for tests |
 
-The app refuses DRM-protected, encrypted and live streams. It contains no
-decryption code.
+## Release a new version
 
-## Build
+1. Change the version in `Cargo.toml`, `apps/desktop/src-tauri/tauri.conf.json`
+   and `apps/extension/package.json`.
+2. Add a section for it to [CHANGELOG.md](CHANGELOG.md) and merge to `main`.
+3. Push a tag such as `v0.2.0`. GitHub builds the files and publishes the release.
 
-You need Rust, Node.js 22 and the
-[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+## Licence
 
-```bash
-npm ci --prefix apps/desktop
-npm ci --prefix apps/extension
-npm --prefix apps/desktop run bundle:debug
-npm --prefix apps/extension run build
-```
-
-The app is placed in `target/debug/bundle`. On Windows this is an installer in
-the `nsis` folder. It is not signed, so Windows may show a warning. Load the folder
-`apps/extension/dist/chrome-mv3` as an unpacked extension (not `apps/extension`
-itself, which holds only the source), then use Connect
-in the app's settings and allow the extension when the app asks.
-
-Streams with separate sound and video need [FFmpeg](https://ffmpeg.org) on the
-computer. On a Mac: `brew install ffmpeg`. On Windows:
-`winget install ffmpeg`. Everything else works without it.
-
-## Test
-
-Without FFmpeg, the test for joining sound and video only checks the message.
-
-```bash
-cargo test --workspace
-npm --prefix apps/desktop test
-npm --prefix apps/extension test
-```
+[Apache License 2.0](LICENSE). Each release includes the licences of the
+libraries it uses.

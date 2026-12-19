@@ -1,0 +1,68 @@
+# Builds and publishes a release when a version tag such as v0.1.0 is pushed.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: windows-latest, name: windows-x64 }
+          - { os: macos-latest, name: macos-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Check that the tag matches the version
+        run: test "v$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")" = "$GITHUB_REF_NAME"
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: npm ci --prefix apps/desktop
+      - run: npm ci --prefix apps/extension
+      - run: npm --prefix apps/desktop run bundle
+      - name: Collect the files
+        run: |
+          mkdir out
+          base="out/Universal-Download-Manager-${GITHUB_REF_NAME#v}"
+          node apps/desktop/scripts/licenses.mjs "$base-${{ matrix.name }}-licences.txt"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp target/release/bundle/nsis/*.exe "$base-windows-x64-setup.exe"
+          else
+            app="target/release/bundle/macos/Universal Download Manager.app"
+            codesign --verify --deep --strict "$app"
+            ditto -c -k --keepParent "$app" "$base-macos-arm64.zip"
+            npm --prefix apps/extension run build
+            ditto -c -k --keepParent apps/extension/dist/chrome-mv3 "$base-chrome-extension.zip"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: out
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
+          test -s notes.md
+          (cd out && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" out/* --verify-tag --title "Version $version" --notes-file notes.md
