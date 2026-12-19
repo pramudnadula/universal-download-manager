@@ -1,0 +1,684 @@
+//! Ties the policy, database and engine together. The desktop app and the
+//! browser link both use this type, so the same rules apply to each of them.
+
+pub mod categories;
+pub mod schedule;
+
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use tokio::sync::{Notify, broadcast};
+use tokio_util::sync::CancellationToken;
+use udm_core::{
+    DownloadId, DownloadKind, DownloadState, Part, names,
+    policy::{self, Candidate, PolicyContext, Verdict},
+};
+use udm_engine::{EngineError, HttpEngine, Limiter, Meta, Observer, Request, Saved, Tuning};
+pub use udm_store::{CategoryRule, Destination, LibraryItem, Schedule, Store, StoreError};
+use udm_store::{Download, NewDownload, now_ms};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub max_active: usize,
+    pub connections: usize,
+    /// Bytes per second. Zero means unlimited.
+    pub speed_limit_bps: u64,
+    pub blocked_hosts: Vec<String>,
+    pub verify_library: bool,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { max_active: 3, connections: 4, speed_limit_bps: 0, blocked_hosts: vec![], verify_library: true }
+    }
+}
+impl Settings {
+    fn cleaned(mut self) -> Self {
+        self.max_active = self.max_active.clamp(1, 10);
+        self.connections = self.connections.clamp(1, 8);
+        self.blocked_hosts.iter_mut().for_each(|h| *h = h.trim().to_ascii_lowercase());
+        self.blocked_hosts.retain(|h| !h.is_empty());
+        self
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AddOptions {
+    pub destination_id: Option<i64>,
+    pub name: Option<String>,
+    pub private_address_confirmed: bool,
+    pub start_paused: bool,
+    pub schedule_id: Option<i64>,
+    /// The same key never creates a second download.
+    #[serde(skip)]
+    pub request_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum Added {
+    Accepted { id: DownloadId },
+    NotAllowed { verdict: Verdict },
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    pub id: DownloadId,
+    pub name: String,
+    pub kind: DownloadKind,
+    pub state: DownloadState,
+    pub site: String,
+    pub folder: String,
+    pub path: String,
+    pub total: Option<u64>,
+    pub received: u64,
+    pub error_code: Option<String>,
+    pub error_detail: Option<String>,
+    pub priority: i64,
+    pub created_at: i64,
+    pub finished_at: Option<i64>,
+    pub schedule_id: Option<i64>,
+    pub revision: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub id: DownloadId,
+    pub received: u64,
+    pub total: Option<u64>,
+    pub bytes_per_second: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+pub enum Event {
+    Changed(Box<View>),
+    Removed(DownloadId),
+    Progress(Vec<Progress>),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceError {
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Engine(#[from] EngineError),
+    #[error("this download no longer exists")]
+    NotFound,
+    #[error("this action is not possible right now")]
+    WrongState,
+    #[error("{0}")]
+    Invalid(String),
+}
+type Result<T> = std::result::Result<T, ServiceError>;
+
+struct Running {
+    stop: CancellationToken,
+    counter: Arc<Counter>,
+    /// State to use once the engine has stopped.
+    after_stop: Arc<Mutex<DownloadState>>,
+    done: CancellationToken,
+}
+
+#[derive(Default)]
+struct Counter {
+    received: AtomicU64,
+    total: AtomicU64,
+    total_known: AtomicBool,
+    speed: Mutex<Option<(Instant, u64, f64)>>,
+}
+
+struct Inner {
+    store: Mutex<Store>,
+    engine: HttpEngine,
+    settings: Mutex<Settings>,
+    running: Mutex<HashMap<DownloadId, Running>>,
+    events: broadcast::Sender<Event>,
+    wake: Notify,
+    shutdown: CancellationToken,
+}
+
+#[derive(Clone)]
+pub struct Service(Arc<Inner>);
+
+impl Service {
+    /// Opens the saved state and starts the queue. Must run inside Tokio.
+    pub fn start(mut store: Store, default_folder: &Path, tuning: Tuning) -> Result<Self> {
+        if !store.destinations()?.iter().any(|d| d.is_default) {
+            store.add_destination("Downloads", &default_folder.to_string_lossy(), true)?;
+        }
+        store.recover()?;
+        let settings = store.setting::<Settings>("general")?.unwrap_or_default().cleaned();
+        let limiter = Arc::new(Limiter::new(settings.speed_limit_bps));
+        let service = Self(Arc::new(Inner {
+            store: Mutex::new(store),
+            engine: HttpEngine::new(limiter, tuning)?,
+            settings: Mutex::new(settings),
+            running: Mutex::default(),
+            events: broadcast::channel(1024).0,
+            wake: Notify::new(),
+            shutdown: CancellationToken::new(),
+        }));
+        tokio::spawn(service.clone().queue_loop());
+        tokio::spawn(service.clone().progress_loop());
+        Ok(service)
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        self.0.store.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.0.events.subscribe()
+    }
+    pub fn settings(&self) -> Settings {
+        self.0.settings.lock().unwrap().clone()
+    }
+    pub fn set_settings(&self, s: Settings) -> Result<Settings> {
+        let s = s.cleaned();
+        self.store().set_setting("general", &s)?;
+        *self.0.settings.lock().unwrap() = s.clone();
+        self.0.wake.notify_one();
+        Ok(s)
+    }
+
+    fn context(&self, private_ok: bool) -> PolicyContext {
+        PolicyContext { private_address_confirmed: private_ok, blocked_hosts: self.settings().blocked_hosts }
+    }
+
+    pub fn add(&self, mut c: Candidate, o: AddOptions) -> Result<Added> {
+        if let Some(key) = &o.request_key
+            && let Some(id) = self.store().by_request_key(key)?
+        {
+            return Ok(Added::Accepted { id });
+        }
+        c.url = c.url.trim().to_string();
+        if c.kind == DownloadKind::File {
+            c.kind = kind_of(&c.url);
+        }
+        let id = DownloadId::new();
+        let origin = origin(&c.url);
+        let verdict = match policy::approve(id, &c, &self.context(o.private_address_confirmed)) {
+            Ok(_) if c.kind != DownloadKind::File => Verdict::refused(policy::Reason::UnsupportedFormat),
+            Ok(job) => {
+                let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name);
+                let name = guess.unwrap_or_else(|| {
+                    names::safe_file_name(job.url().path_segments().and_then(|mut s| s.next_back()).unwrap_or_default())
+                });
+                let mut store = self.store();
+                let rules = store.category_rules()?;
+                let category = categories::find(&rules, &name, job.url().host_str().unwrap_or_default());
+                let destinations = store.destinations()?;
+                let destination_id = o
+                    .destination_id
+                    .or(category.and_then(|c| c.destination_id))
+                    .filter(|id| destinations.iter().any(|d| d.id == *id))
+                    .or_else(|| destinations.iter().find(|d| d.is_default).map(|d| d.id))
+                    .ok_or_else(|| ServiceError::Invalid("no download folder is set".into()))?;
+                store.add(&NewDownload {
+                    id,
+                    request_key: o.request_key,
+                    kind: c.kind,
+                    state: if o.start_paused { DownloadState::Paused } else { DownloadState::Queued },
+                    name,
+                    destination_id,
+                    url: job.url().to_string(),
+                    page_origin: c.page_origin.as_deref().map(crate::origin),
+                    private_ok: o.private_address_confirmed,
+                })?;
+                if o.name.is_some() {
+                    store.set_setting(&format!("name.{id}"), &true)?;
+                }
+                if o.schedule_id.is_some() {
+                    store.set_download_schedule(id, o.schedule_id)?;
+                }
+                store.log_verdict(Some(id), &origin, &Verdict::allowed())?;
+                drop(store);
+                self.changed(id);
+                self.0.wake.notify_one();
+                return Ok(Added::Accepted { id });
+            }
+            Err(v) => v,
+        };
+        self.store().log_verdict(None, &origin, &verdict)?;
+        Ok(Added::NotAllowed { verdict })
+    }
+
+    pub fn list(&self) -> Result<Vec<View>> {
+        let store = self.store();
+        store.list()?.into_iter().map(|d| view(&store, d)).collect()
+    }
+    pub fn get(&self, id: DownloadId) -> Result<View> {
+        let store = self.store();
+        let d = store.get(id)?.ok_or(ServiceError::NotFound)?;
+        view(&store, d)
+    }
+
+    pub async fn pause(&self, id: DownloadId) -> Result<()> {
+        self.halt(id, DownloadState::Paused).await
+    }
+
+    /// Stops a download and deletes its unfinished data. Finished files stay.
+    pub async fn cancel(&self, id: DownloadId) -> Result<()> {
+        self.halt(id, DownloadState::Cancelled).await?;
+        self.discard(id)?;
+        self.changed(id);
+        Ok(())
+    }
+
+    async fn halt(&self, id: DownloadId, to: DownloadState) -> Result<()> {
+        use DownloadState::*;
+        let wait = self.0.running.lock().unwrap().get(&id).map(|r| {
+            *r.after_stop.lock().unwrap() = to;
+            r.stop.cancel();
+            r.done.clone()
+        });
+        if let Some(done) = wait {
+            done.cancelled().await;
+        }
+        let from: &[DownloadState] =
+            if to == Paused { &[Queued, Checking] } else { &[Queued, Checking, Paused, Failed] };
+        let moved = self.store().transition(id, from, to, None)?;
+        let now = self.get(id)?.state;
+        if moved {
+            self.changed(id);
+        }
+        // It may have finished just before the stop arrived.
+        if now == to { Ok(()) } else { Err(ServiceError::WrongState) }
+    }
+
+    /// Continues a paused download, or tries a failed one again.
+    pub fn resume(&self, id: DownloadId) -> Result<()> {
+        use DownloadState::*;
+        if !self.store().transition(id, &[Paused, Failed, Cancelled], Queued, None)? {
+            return Err(ServiceError::WrongState);
+        }
+        self.changed(id);
+        self.0.wake.notify_one();
+        Ok(())
+    }
+
+    /// Uses a fresh link for a download whose old link expired.
+    pub fn replace_link(&self, id: DownloadId, url: &str, private_confirmed: bool) -> Result<Added> {
+        let d = self.store().get(id)?.ok_or(ServiceError::NotFound)?;
+        if !matches!(d.state, DownloadState::Paused | DownloadState::Failed | DownloadState::Cancelled) {
+            return Err(ServiceError::WrongState);
+        }
+        let c = Candidate {
+            url: url.trim().into(),
+            kind: d.kind,
+            page_origin: None,
+            suggested_name: None,
+            encrypted_media_seen: false,
+        };
+        match policy::approve(id, &c, &self.context(private_confirmed)) {
+            Err(verdict) => Ok(Added::NotAllowed { verdict }),
+            Ok(job) => {
+                self.store().set_url(id, job.url().as_str(), private_confirmed)?;
+                self.resume(id)?;
+                Ok(Added::Accepted { id })
+            }
+        }
+    }
+
+    /// Takes a download off the list. A finished file stays on disk.
+    pub async fn remove(&self, id: DownloadId) -> Result<()> {
+        let state = self.get(id)?.state;
+        if state != DownloadState::Completed && state != DownloadState::Cancelled {
+            match self.cancel(id).await {
+                Ok(()) | Err(ServiceError::WrongState) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        self.store().remove(id)?;
+        let _ = self.0.events.send(Event::Removed(id));
+        Ok(())
+    }
+
+    pub fn set_priority(&self, id: DownloadId, priority: i64) -> Result<()> {
+        self.store().set_priority(id, priority.clamp(-10, 10))?;
+        self.changed(id);
+        self.0.wake.notify_one();
+        Ok(())
+    }
+    pub fn set_schedule(&self, id: DownloadId, schedule: Option<i64>) -> Result<()> {
+        self.store().set_download_schedule(id, schedule)?;
+        self.changed(id);
+        self.0.wake.notify_one();
+        Ok(())
+    }
+    pub fn save_schedule(&self, s: &Schedule) -> Result<i64> {
+        let id = self.store().save_schedule(s)?;
+        self.0.wake.notify_one();
+        Ok(id)
+    }
+
+    /// Finished files, with a check that each one still exists.
+    pub fn library(&self, search: &str) -> Result<Vec<LibraryItem>> {
+        let mut items = self.store().library(search)?;
+        for i in &mut items {
+            let missing = !Path::new(&i.path).exists();
+            if missing != i.missing {
+                i.missing = missing;
+                self.store().set_missing(i.id, missing)?;
+            }
+        }
+        Ok(items)
+    }
+
+    /// Saves running downloads, then stops. They continue at the next start.
+    pub async fn shutdown(&self) {
+        self.0.shutdown.cancel();
+        let waits: Vec<_> = {
+            let running = self.0.running.lock().unwrap();
+            running
+                .values()
+                .map(|r| {
+                    *r.after_stop.lock().unwrap() = DownloadState::Queued;
+                    r.stop.cancel();
+                    r.done.clone()
+                })
+                .collect()
+        };
+        for done in waits {
+            done.cancelled().await;
+        }
+    }
+
+    fn changed(&self, id: DownloadId) {
+        if let Ok(v) = self.get(id) {
+            let _ = self.0.events.send(Event::Changed(Box::new(v)));
+        }
+    }
+
+    fn discard(&self, id: DownloadId) -> Result<()> {
+        let store = self.store();
+        if let Some(d) = store.get(id)? {
+            match std::fs::remove_file(part_file(&d)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(EngineError::from(e).into()),
+                _ => {}
+            }
+            store.clear_parts(id)?;
+        }
+        Ok(())
+    }
+
+    async fn queue_loop(self) {
+        loop {
+            if let Err(e) = self.fill() {
+                eprintln!("queue error: {e}");
+            }
+            tokio::select! {
+                _ = self.0.shutdown.cancelled() => return,
+                _ = self.0.wake.notified() => {}
+                // Schedules open and close with the clock.
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
+        }
+    }
+
+    /// Starts waiting downloads while there is room, and applies schedules.
+    fn fill(&self) -> Result<()> {
+        if self.0.shutdown.is_cancelled() {
+            return Ok(());
+        }
+        let settings = self.settings();
+        let now = chrono::Local::now();
+        let schedules = self.store().schedules()?;
+        let limit = schedule::speed_limit(&schedules, now, settings.speed_limit_bps);
+        if limit != self.0.engine.limiter.get() {
+            self.0.engine.limiter.set(limit);
+        }
+        let open = |store: &Store, id| -> Result<bool> {
+            let wanted = store.download_schedule(id)?;
+            Ok(wanted.is_none_or(|w| schedules.iter().any(|s| s.id == w && schedule::is_open(s, now))))
+        };
+        {
+            let store = self.store();
+            for (id, r) in self.0.running.lock().unwrap().iter() {
+                if !r.stop.is_cancelled() && !open(&store, *id)? {
+                    *r.after_stop.lock().unwrap() = DownloadState::Queued;
+                    r.stop.cancel();
+                }
+            }
+        }
+        let queued = self.store().queued()?;
+        for id in queued {
+            if self.0.running.lock().unwrap().len() >= settings.max_active {
+                break;
+            }
+            let started = {
+                let mut store = self.store();
+                open(&store, id)? && store.transition(id, &[DownloadState::Queued], DownloadState::Running, None)?
+            };
+            if started {
+                self.launch(id);
+            }
+        }
+        Ok(())
+    }
+
+    fn launch(&self, id: DownloadId) {
+        let stop = CancellationToken::new();
+        let counter = Arc::new(Counter::default());
+        let after_stop = Arc::new(Mutex::new(DownloadState::Paused));
+        let done = CancellationToken::new();
+        self.0.running.lock().unwrap().insert(
+            id,
+            Running {
+                stop: stop.clone(),
+                counter: counter.clone(),
+                after_stop: after_stop.clone(),
+                done: done.clone(),
+            },
+        );
+        self.changed(id);
+        let me = self.clone();
+        tokio::spawn(async move {
+            let result = me.download(id, stop, counter).await;
+            let saved = {
+                use DownloadState::*;
+                let mut store = me.store();
+                match &result {
+                    Ok(()) => store.transition(id, &[Running, Processing], Completed, None),
+                    Err(ServiceError::Engine(EngineError::Stopped)) => {
+                        store.transition(id, &[Running], *after_stop.lock().unwrap(), None)
+                    }
+                    Err(e) => {
+                        let code = match e {
+                            ServiceError::Engine(e) => e.code(),
+                            _ => "internal_error",
+                        };
+                        store.transition(id, &[Running, Processing], Failed, Some((code, &e.to_string())))
+                    }
+                }
+            };
+            if let Err(e) = saved {
+                eprintln!("could not save the state of {id}: {e}");
+            }
+            me.0.running.lock().unwrap().remove(&id);
+            done.cancel();
+            me.changed(id);
+            me.0.wake.notify_one();
+        });
+    }
+
+    async fn download(&self, id: DownloadId, stop: CancellationToken, counter: Arc<Counter>) -> Result<()> {
+        let (d, parts) = {
+            let store = self.store();
+            (store.get(id)?.ok_or(ServiceError::NotFound)?, store.parts(id)?)
+        };
+        // Settings may have changed since it was added, so check again.
+        let c = Candidate {
+            url: d.url.clone(),
+            kind: d.kind,
+            page_origin: None,
+            suggested_name: None,
+            encrypted_media_seen: false,
+        };
+        let job = policy::approve(id, &c, &self.context(d.private_ok)).map_err(|v| ServiceError::Invalid(v.message))?;
+        tokio::fs::create_dir_all(&d.folder).await.map_err(EngineError::from)?;
+        counter.received.store(d.durable, Ordering::Relaxed);
+        if let Some(t) = d.total {
+            counter.total.store(t, Ordering::Relaxed);
+            counter.total_known.store(true, Ordering::Relaxed);
+        }
+        let saved = match (&d.validator, d.total) {
+            (Some(v), Some(total)) if !parts.is_empty() => Some(Saved { validator: v.clone(), total, parts }),
+            _ => None,
+        };
+        let part_file = part_file(&d);
+        let request =
+            Request { job, part_file: part_file.clone(), saved, connections: self.settings().connections, stop };
+        let observer = Arc::new(Recorder { service: self.clone(), id, counter });
+        self.0.engine.run(request, observer).await?;
+
+        let d = {
+            let mut store = self.store();
+            store.transition(id, &[DownloadState::Running], DownloadState::Processing, None)?;
+            store.get(id)?.ok_or(ServiceError::NotFound)?
+        };
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || me.complete(&d, &part_file))
+            .await
+            .map_err(|e| ServiceError::Invalid(e.to_string()))?
+    }
+
+    fn complete(&self, d: &Download, part_file: &Path) -> Result<()> {
+        let path = udm_engine::finish(part_file, &d.folder, &d.relative_path)?;
+        let size = std::fs::metadata(&path).map_err(EngineError::from)?.len();
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let store = self.store();
+        store.set_name(d.id, &name)?;
+        let host = url::Url::parse(&d.url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
+        let rules = store.category_rules()?;
+        let category = categories::find(&rules, &name, &host).map(|c| c.category.as_str());
+        store.add_library_item(d.id, &path.to_string_lossy(), size, categories::media_kind(&name), category)?;
+        store.clear_parts(d.id)?;
+        Ok(())
+    }
+
+    async fn progress_loop(self) {
+        let mut tick = tokio::time::interval(Duration::from_millis(500));
+        loop {
+            tokio::select! {
+                _ = self.0.shutdown.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            let list: Vec<Progress> =
+                self.0.running.lock().unwrap().iter().map(|(id, r)| r.counter.progress(*id)).collect();
+            if !list.is_empty() {
+                let _ = self.0.events.send(Event::Progress(list));
+            }
+        }
+    }
+}
+
+impl Counter {
+    fn progress(&self, id: DownloadId) -> Progress {
+        let received = self.received.load(Ordering::Relaxed);
+        let now = Instant::now();
+        let mut last = self.speed.lock().unwrap();
+        let speed = match *last {
+            Some((at, before, speed)) => {
+                let secs = now.duration_since(at).as_secs_f64().max(0.001);
+                let current = received.saturating_sub(before) as f64 / secs;
+                speed * 0.7 + current * 0.3
+            }
+            None => 0.0,
+        };
+        *last = Some((now, received, speed));
+        Progress {
+            id,
+            received,
+            total: self.total_known.load(Ordering::Relaxed).then(|| self.total.load(Ordering::Relaxed)),
+            bytes_per_second: speed as u64,
+        }
+    }
+}
+
+/// Saves the engine's progress in the database.
+struct Recorder {
+    service: Service,
+    id: DownloadId,
+    counter: Arc<Counter>,
+}
+impl Observer for Recorder {
+    fn planned(&self, m: &Meta, parts: &[Part]) -> std::result::Result<(), String> {
+        self.counter.received.store(0, Ordering::Relaxed);
+        self.counter.total.store(m.total.unwrap_or(0), Ordering::Relaxed);
+        self.counter.total_known.store(m.total.is_some(), Ordering::Relaxed);
+        {
+            let mut store = self.service.store();
+            let chosen: Option<bool> = store.setting(&format!("name.{}", self.id)).map_err(|e| e.to_string())?;
+            if chosen.is_none() {
+                store.set_name(self.id, &m.file_name).map_err(|e| e.to_string())?;
+            }
+            store.save_plan(self.id, m.total, m.ranges, m.validator.as_ref(), parts).map_err(|e| e.to_string())?;
+        }
+        self.service.changed(self.id);
+        Ok(())
+    }
+    fn durable(&self, part: u32, durable: u64) -> std::result::Result<(), String> {
+        self.service.store().save_durable(self.id, part, durable).map_err(|e| e.to_string())
+    }
+    fn received(&self, bytes: usize) {
+        self.counter.received.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+}
+
+fn view(store: &Store, d: Download) -> Result<View> {
+    let received = if d.state == DownloadState::Completed { d.total.unwrap_or(d.durable) } else { d.durable };
+    Ok(View {
+        schedule_id: store.download_schedule(d.id)?,
+        site: url::Url::parse(&d.url).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default(),
+        path: d.folder.join(&d.relative_path).to_string_lossy().into_owned(),
+        folder: d.folder.to_string_lossy().into_owned(),
+        id: d.id,
+        name: d.name,
+        kind: d.kind,
+        state: d.state,
+        total: d.total,
+        received,
+        error_code: d.error_code,
+        error_detail: d.error_detail,
+        priority: d.priority,
+        created_at: d.created_at,
+        finished_at: d.finished_at,
+        revision: d.revision,
+    })
+}
+
+fn part_file(d: &Download) -> PathBuf {
+    d.folder.join(format!(".{}.udmpart", d.id))
+}
+
+/// Scheme, host and port only. Paths and queries can hold private details.
+pub fn origin(url: &str) -> String {
+    url::Url::parse(url).map_or_else(|_| "invalid".into(), |u| u.origin().ascii_serialization())
+}
+
+fn kind_of(url: &str) -> DownloadKind {
+    let path = url::Url::parse(url).map(|u| u.path().to_ascii_lowercase()).unwrap_or_default();
+    if path.ends_with(".m3u8") {
+        DownloadKind::Hls
+    } else if path.ends_with(".mpd") {
+        DownloadKind::Dash
+    } else {
+        DownloadKind::File
+    }
+}
+
+/// Current time for callers that show relative dates.
+pub fn now() -> i64 {
+    now_ms()
+}
