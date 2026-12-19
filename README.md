@@ -1,12 +1,46 @@
 # Universal Download Manager (working name)
 
-An independent, open-source download manager. It is a new codebase, not a fork.
+An independent, open-source download manager for the desktop. It is a new
+codebase, not a fork. It is an early version: see [docs/status.md](docs/status.md)
+for what was tested and what is missing.
 
 | Folder | Purpose |
 | --- | --- |
+| `apps/desktop` | Desktop app (Tauri 2, React) |
+| `apps/extension` | Browser extension for Chromium browsers and Firefox |
 | `crates/core` | Shared types, download policy, safe file names |
 | `crates/engine` | HTTP download engine |
-| `docs` | Schema reference and status notes |
+| `crates/media` | Readers for clear HLS and DASH, and protection checks |
+| `crates/store` | SQLite storage |
+| `crates/service` | Queue, schedules, categories, library |
+| `crates/link` | Connection between the extension and the app |
+| `crates/rules` | Signed site rules |
+| `crates/assist` | Optional assistant |
+| `crates/testserver` | Local server for tests |
 
 The app refuses DRM-protected, encrypted and live streams. It contains no
 decryption code.
+
+## Build
+
+You need Rust, Node.js 22 and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```bash
+npm ci --prefix apps/desktop
+npm ci --prefix apps/extension
+npm --prefix apps/desktop run bundle:debug
+npm --prefix apps/extension run build
+```
+
+The app is placed in `target/debug/bundle`. Load the folder
+`apps/extension/.output/chrome-mv3` as an unpacked extension, then use Connect
+in the app's settings and allow the extension when the app asks.
+
+## Test
+
+```bash
+cargo test --workspace
+npm --prefix apps/desktop test
+npm --prefix apps/extension test
+```

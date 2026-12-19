@@ -1,0 +1,31 @@
+# Status
+
+Last checked on 19 December 2026, on one Mac with Apple silicon.
+
+## Works and was tested
+
+- HTTP downloads in parallel parts, pause, resume after a restart, retries,
+  new links for expired downloads, speed limits, checksums (automated tests).
+- Queue, priorities, schedules, categories and library (automated tests).
+- Clear HLS and DASH. DRM-protected, encrypted and live streams are refused
+  before any media is requested (automated tests and the real app).
+- Adding, pausing, the warning for local addresses, the DRM message, settings
+  and library in the packaged debug app.
+- The extension in Brave 157 with a temporary profile: connection, approval in
+  the app, finding a video on a page, and the app's answer.
+- Site rules and the assistant's consent checks (automated tests). The
+  assistant ran only against stand-in servers, never a real model.
+
+## Not tested
+
+- Windows and Linux. The browser connection is not written for Windows.
+- Chrome, Edge and Firefox with the real extension.
+- Joining separate sound and video, which needs FFmpeg.
+- Downloads from the internet, long lists, speed and memory use.
+
+## Not built
+
+- Downloads that need the browser's sign-in, system proxy support, BitTorrent
+  and plugins with their own code. Site rules are data only.
+- Signed installers and automatic updates.
+- Assistant features other than explaining a failure and suggesting a name.
