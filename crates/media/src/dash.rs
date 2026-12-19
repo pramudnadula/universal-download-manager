@@ -270,7 +270,7 @@ fn template(pattern: &str, id: &str, bandwidth: &str, number: u64, time: u64) ->
             _ => return Err(unrecognised()),
         }
     }
-    if pattern.split('$').count() % 2 == 0 { Err(unrecognised()) } else { Ok(out) }
+    if pattern.split('$').count().is_multiple_of(2) { Err(unrecognised()) } else { Ok(out) }
 }
 
 /// `PT1H2M3.5S` in seconds. Days are supported; months and years are not.

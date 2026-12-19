@@ -44,7 +44,7 @@ pub fn check_ts(data: &[u8]) -> Result<(), Refusal> {
         // Some streams start with an ID3 tag; anything else is not understood.
         return if data.starts_with(b"ID3") { Ok(()) } else { Err(Refusal::new(Reason::UnrecognisedManifest)) };
     }
-    if data.chunks_exact(188).any(|p| p[0] == 0x47 && p[3] & 0xc0 != 0) {
+    if data.as_chunks::<188>().0.iter().any(|p| p[0] == 0x47 && p[3] & 0xc0 != 0) {
         return Err(Refusal::new(Reason::EncryptedStream));
     }
     Ok(())
