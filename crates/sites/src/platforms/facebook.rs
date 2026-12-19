@@ -16,6 +16,9 @@ impl Site for Facebook {
     fn media_hosts(&self) -> &'static [&'static str] {
         &["fbcdn.net"]
     }
+    fn tool(&self) -> bool {
+        true
+    }
     fn message(&self) -> &'static str {
         "Facebook gives video files to other apps only for accounts you manage, and this app cannot connect to it yet."
     }

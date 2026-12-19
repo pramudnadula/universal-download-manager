@@ -13,12 +13,14 @@ export function siteFacts(site: KnownSite, info: SiteInfo | undefined, seen: Gla
     : seen.videos > 1 ? "Several players found on this page." : seen.videos ? "Found on this page."
       : seen.framed ? `A ${site.name} player is inside this page.`
         : maybe ? "The link is a video, but no player was found. Start it, then look again." : "None found on this page.";
+  const save = drm ? "no" : info?.save ?? "no";
+  const download = { no: "Not available in this app.", off: "Possible after you turn on website downloads in the app.", ready: "Choose a quality below.", open_video: "Open the page of one video first." };
   const facts = [
     { name: "Video", text: video },
     { name: "Details", text: info?.lookupText ?? "The app did not give any." },
-    { name: "Download", text: drm ? "Not possible. The video is protected by DRM." : "Not available in this app." },
+    { name: "Download", text: drm ? "Not possible. The video is protected by DRM." : download[save] },
     { name: "Official way", text: info ? info.officialWay ?? "None found." : "Unknown without the app." },
   ];
-  const state = drm ? "Protected by DRM" : found || maybe || !seen ? `${site.name}: download not allowed` : `${site.name}: no video found here`;
+  const state = drm ? "Protected by DRM" : save === "ready" ? `${site.name}: ready to save` : save === "off" ? `${site.name}: website downloads are off` : save === "open_video" ? `${site.name}: open one video` : found || maybe || !seen ? `${site.name}: download not allowed` : `${site.name}: no video found here`;
   return { state, facts };
 }

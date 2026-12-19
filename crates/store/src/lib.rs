@@ -164,10 +164,16 @@ impl Store {
 
     pub fn add(&mut self, d: &NewDownload) -> Result<()> {
         let tx = self.db.transaction()?;
+        // The table knows only the first three kinds, so this one has a note.
+        let site = d.kind == DownloadKind::Site;
+        let kind = if site { DownloadKind::File } else { d.kind };
+        if site {
+            tx.execute("INSERT INTO setting(key,value_json) VALUES('site.'||?1,'true')", [d.id.to_string()])?;
+        }
         tx.execute(
             "INSERT INTO download(id,request_key,kind,state,display_name,destination_id,relative_path,position,engine,created_at)
              VALUES(?1,?2,?3,?4,?5,?6,?5,(SELECT coalesce(max(position),0)+1 FROM download),'native-http',?7)",
-            params![d.id.to_string(), d.request_key, d.kind.as_str(), d.state.as_str(), d.name, d.destination_id, now_ms()],
+            params![d.id.to_string(), d.request_key, kind.as_str(), d.state.as_str(), d.name, d.destination_id, now_ms()],
         )?;
         tx.execute(
             "INSERT INTO download_source(download_id,url,page_origin,private_ok) VALUES(?1,?2,?3,?4)",
@@ -193,7 +199,8 @@ impl Store {
     const SELECT: &str = "SELECT d.id,d.kind,d.state,d.display_name,d.destination_id,t.root_path,d.relative_path,
         d.priority,d.total_bytes,d.error_code,d.error_detail,d.created_at,d.finished_at,d.revision,
         s.url,s.page_origin,s.private_ok,s.validator_kind,s.validator,
-        (SELECT coalesce(sum(durable_bytes),0) FROM download_part p WHERE p.download_id=d.id)
+        (SELECT coalesce(sum(durable_bytes),0) FROM download_part p WHERE p.download_id=d.id),
+        EXISTS(SELECT 1 FROM setting n WHERE n.key='site.'||d.id)
         FROM download d JOIN destination t ON t.id=d.destination_id JOIN download_source s ON s.download_id=d.id ";
 
     pub fn get(&self, id: DownloadId) -> Result<Option<Download>> {
@@ -342,7 +349,7 @@ impl Store {
     pub fn remove(&self, id: DownloadId) -> Result<()> {
         self.db.execute("DELETE FROM download WHERE id=?1", [id.to_string()])?;
         self.db.execute(
-            "DELETE FROM setting WHERE key IN ('name.'||?1, 'height.'||?1, 'pick.'||?1, 'title.'||?1)",
+            "DELETE FROM setting WHERE key IN ('name.'||?1, 'height.'||?1, 'pick.'||?1, 'title.'||?1, 'site.'||?1)",
             [id.to_string()],
         )?;
         Ok(())
@@ -696,7 +703,7 @@ fn read(r: &Row) -> rusqlite::Result<Download> {
     let validator: Option<String> = r.get(18)?;
     Ok(Download {
         id: parse(r, 0)?,
-        kind: parse(r, 1)?,
+        kind: if r.get(20)? { DownloadKind::Site } else { parse(r, 1)? },
         state: parse(r, 2)?,
         name: r.get(3)?,
         destination_id: r.get(4)?,

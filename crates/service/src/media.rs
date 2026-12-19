@@ -229,7 +229,7 @@ impl Service {
         })
     }
 
-    fn pick(&self, job: &ApprovedJob) -> Result<Pick> {
+    pub(crate) fn pick(&self, job: &ApprovedJob) -> Result<Pick> {
         let store = self.store();
         let mut pick: Pick = store.setting(&format!("pick.{}", job.id()))?.unwrap_or_default();
         pick.max_height = pick.max_height.or(store.setting(&format!("height.{}", job.id()))?);

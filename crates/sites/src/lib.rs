@@ -67,6 +67,11 @@ pub trait Site: Sync {
     fn official_way(&self) -> Option<&'static str> {
         None
     }
+    /// True if yt-dlp saves public videos of this site, and a real download
+    /// was tested.
+    fn tool(&self) -> bool {
+        false
+    }
     /// True if a link of the site can also be a post without a video.
     fn has_posts(&self) -> bool {
         false
@@ -323,7 +328,7 @@ mod tests {
         let want: Vec<_> = all()
             .iter()
             .map(|s| {
-                serde_json::json!({"name": s.name(), "drm": s.access() == Access::Drm, "hosts": s.hosts(), "media": s.media_hosts()})
+                serde_json::json!({"name": s.name(), "drm": s.access() == Access::Drm, "tool": s.tool(), "hosts": s.hosts(), "media": s.media_hosts()})
             })
             .collect();
         assert_eq!(list, serde_json::json!(want), "{}", serde_json::to_string_pretty(&want).unwrap());

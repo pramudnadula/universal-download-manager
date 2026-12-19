@@ -1,3 +1,4 @@
+import type { Answers } from "./answers";
 import { assign, classify, expiry, hlsParts, keyOf, type Item, type Kind, type Offer } from "./media";
 import { ownerOf, siteOf } from "./protocol";
 
@@ -278,5 +279,5 @@ export class PageMedia {
   }
 }
 /** The script in a page shares this with the popup. */
-export interface Shared { udmMedia?: PageMedia }
+export interface Shared { udmMedia?: PageMedia; udmAnswers?: Answers }
 export const shared = globalThis as Shared;

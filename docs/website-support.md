@@ -3,9 +3,9 @@
 What each website allows, what the app does today, and what comes next. Checked on
 19 December 2026. This is research, not legal advice.
 
-**Rule:** the app uses only download methods that a site or the video's owner
-provides. A video that anyone can watch is not automatically one that anyone may
-download.
+**Rule:** unless the user turns on website downloads, the app uses only download
+methods that a site or the video's owner provides. A video that anyone can watch is
+not automatically one that anyone may download.
 
 ## What we found
 
@@ -42,19 +42,47 @@ These official services answered a single test request without a key:
 | Reddit | Yes, but we could not read its rules for this. Not used. | No | No |
 | Twitch | None found without an account | | |
 
+## Website downloads with yt-dlp
+
+Off until the user turns it on in the app's settings. It then saves **public videos
+from YouTube and Facebook**. This is not a method that these websites offer: their
+terms, in the table above, forbid it or may forbid it. The app says so before it is
+turned on, and asks to save only videos that the user may copy.
+
+- **What runs:** [yt-dlp][yt-dlp], a separate open-source program, and
+  [Deno][deno], which yt-dlp needs for YouTube. They are not part of this app's code
+  or its installer. The app fetches them, about 80 MB, after the user agrees.
+- **Checks:** the app compares both files with their SHA-256 checksums. Deno's is
+  written into the app. yt-dlp's comes from GitHub together with the newest version,
+  so it finds damaged files but would not notice a break-in at yt-dlp's GitHub
+  account. yt-dlp's own signature is not checked.
+- **What it never gets:** cookies, passwords or anything else from the browser. The
+  user's own yt-dlp settings and plugins are ignored.
+- **Refused:** videos with DRM, live streams, and videos that need an account, a
+  payment or a membership. Netflix, Prime Video and Disney+ stay refused.
+- **Link:** only the plain link of one video is passed on, without tracking details.
+- **Sizes:** without FFmpeg, only files that already contain sound are offered.
+- **When it stops working:** websites change. "Update yt-dlp" in the settings fetches
+  the newest version. The app does not do this by itself.
+- **Chrome Web Store:** the extension now helps with YouTube videos, which is one of
+  the store's reasons to reject an extension. It is installed from a folder today.
+
 ## What the app does today
 
 Each website has its own module in `crates/sites/src/platforms`. A module
 recognises links, reads details from the website's official service, and says
 which way of downloading the website allows. The download policy then decides.
 
-- **Known websites:** videos from the nine websites above are refused with a
-  reason, also when their player or media is inside another page. Pictures and
+- **Known websites:** unless website downloads are on and cover the website, videos
+  from the nine websites above are refused with a reason, also when their player or media is inside another page. Pictures and
   other files from these websites still work.
 - **Exception:** a download that the website itself starts in the browser, such as
   Vimeo's own Download button or YouTube Studio, may be taken over by the app.
-- **The video button** does not appear for these websites, and their links are not
-  checked in advance.
+- **The video button** appears on YouTube and Facebook videos, also on YouTube
+  players inside other websites, and lists the qualities after a click. Before the
+  click the extension asks the app only whether website downloads are on, and names
+  no page. In a list of Facebook posts, a button appears only if the post links to
+  exactly one video. On the other websites in this table there is no button.
 - **Panel:** for these websites the extension shows four separate facts: whether a
   video is on the page, where its details come from, whether the app can download
   it, and the website's own way to get the file. Title, picture and length appear
@@ -116,10 +144,10 @@ without the extension, because the website turns away hidden browsers.
 
 | Website | Video found on the page | Details | Download in this app | The website's own way |
 | --- | --- | --- | --- | --- |
-| YouTube | Yes, extension | Title, author, picture | Not allowed | Own uploads, in YouTube Studio |
+| YouTube | Yes, extension | Title, author, picture | **Yes, after the user turns on website downloads** | Own uploads, in YouTube Studio |
 | Dailymotion | By hand: a player in a frame. In hidden Chrome the player did not load. | Title, author, length, picture | Not allowed | Partners, own videos |
 | Vimeo | By hand | Title, author, length, picture | Not allowed. Own videos are the best first candidate. | Download button, if the owner allows it |
-| Facebook | Yes, extension | Only the page's own title | Not allowed | Accounts you manage |
+| Facebook | Yes, extension | Only the page's own title | **Yes, after the user turns on website downloads** | Accounts you manage |
 | Instagram | Yes, extension | None | Not allowed | Professional accounts you manage |
 | TikTok | Yes, extension | Answered without a title | Not allowed | None found |
 | X | By hand | Author only | Not confirmed, so refused | X Premium, for some videos |
@@ -127,7 +155,18 @@ without the extension, because the website turns away hidden browsers.
 | Reddit | **Not checked.** It refused us. | Not used | Not allowed | None found |
 | Netflix | Yes, extension, trailers on the title page | None | Protected by DRM | The service's own app |
 
-No website in this table is supported for downloads. Prime Video and Disney+ have the
+Downloads were tested with yt-dlp 2026.12.12 on one public video for each website, on
+one Mac. FFmpeg confirmed picture size, length and sound of every saved file.
+
+- **YouTube** (a film with an open licence): saved as MP4 in 720p, 480p, 360p, 240p
+  and 144p, as WebM in 1440p, and as sound only. The 720p and 1440p downloads were
+  also paused and continued. 1080p and 2160p were listed but not downloaded.
+- **Facebook** (a video of Facebook's own page): saved in HD and SD.
+- One quality of each was also saved from the real page through the extension.
+- Not tested: other kinds of Facebook links such as reels, videos with several
+  languages, private or age-limited videos, and other computers.
+
+Prime Video and Disney+ have the
 same rules as Netflix in the app, but their pages were not checked.
 
 [yt-terms]: https://www.youtube.com/static?template=terms
@@ -151,3 +190,5 @@ same rules as Netflix in the app, but their pages were not checked.
 [rd-terms]: https://redditinc.com/policies/user-agreement
 [rd-api]: https://redditinc.com/policies/data-api-terms
 [cws]: https://developer.chrome.com/docs/webstore/troubleshooting
+[yt-dlp]: https://github.com/yt-dlp/yt-dlp
+[deno]: https://github.com/denoland/deno

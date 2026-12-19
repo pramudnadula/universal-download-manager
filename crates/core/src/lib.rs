@@ -36,6 +36,8 @@ pub enum DownloadKind {
     File,
     Hls,
     Dash,
+    /// A page of a website, saved through a separate program.
+    Site,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -64,7 +66,7 @@ macro_rules! text_enum {
         }
     };
 }
-text_enum!(DownloadKind { File => "file", Hls => "hls", Dash => "dash" });
+text_enum!(DownloadKind { File => "file", Hls => "hls", Dash => "dash", Site => "site" });
 text_enum!(DownloadState {
     Checking => "checking", Queued => "queued", Running => "running", Paused => "paused",
     Processing => "processing", Completed => "completed", Failed => "failed", Cancelled => "cancelled",

@@ -146,12 +146,18 @@ impl Link {
                 Ok(Options::Found(options)) => Ok(ReplyBody::Options { options }),
                 Ok(Options::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
                 Err(ServiceError::FfmpegMissing) => Err(ErrorCode::FfmpegMissing),
+                Err(ServiceError::Site { code, .. }) => Err(match code {
+                    "video_unavailable" => ErrorCode::VideoUnavailable,
+                    "site_busy" => ErrorCode::SiteBusy,
+                    _ => ErrorCode::SiteFailed,
+                }),
                 Err(_) => Err(ErrorCode::Unreachable),
             },
             // Only for downloads that this extension added.
             RequestBody::Renew { id, url } => {
                 Ok(ReplyBody::Renewed { used: self.0.service.renew_link(id, &url, &owner(client)).unwrap_or(false) })
             }
+            RequestBody::Websites {} => Ok(ReplyBody::Websites { state: self.0.service.websites() }),
             RequestBody::Describe { page_url } => {
                 let site = self.0.service.describe_site(&page_url, MAX_THUMBNAIL).await;
                 Ok(ReplyBody::Site { site: site.map(Box::new) })

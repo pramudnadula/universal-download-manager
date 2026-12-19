@@ -36,12 +36,24 @@ function expect(name, got, wanted) { if (!same(got, wanted)) throw new Error(`${
 /** Runs a few at a time, so that the computer is not overloaded. */
 async function some(list, f, count = 3) { const left = [...list]; await Promise.all(Array.from({ length: count }, async () => { for (let x; (x = left.shift());) await f(x); })); }
 
+const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
 /** `on` is an extension that may see every website, as after the user's yes to
  *  the browser's question. A hidden browser cannot show that question. */
 async function start(on) {
   const dir = join(work, on ? "on" : "off"), profile = join(dir, "profile"), extension = join(dir, "extension"), log = join(dir, "log.jsonl"), app = join(dir, "app");
   for (const d of [join(profile, "NativeMessagingHosts"), join(app, "downloads")]) mkdirSync(d, { recursive: true });
   cpSync(join(HERE, "../dist/chrome-mv3"), extension, { recursive: true });
+  // UDM_TEST_TOOLS names a folder with the real programs. Otherwise a script
+  // stands for yt-dlp, and only one of the two apps has it.
+  const tools = join(app, "tools");
+  if (websites && process.env.UDM_TEST_TOOLS) cpSync(process.env.UDM_TEST_TOOLS, tools, { recursive: true });
+  else if (on) {
+    mkdirSync(tools);
+    const format = (format_id, height) => ({ format_id, height, ext: "mp4", vcodec: "avc1", acodec: "mp4a", filesize: 1e5, protocol: "https" });
+    writeFileSync(join(tools, "info"), JSON.stringify({ _type: "video", title: "A website film", duration: 12, live_status: "not_live", formats: [format("18", 360), format("22", 720)] }));
+    writeFileSync(join(tools, "yt-dlp"), `#!/bin/sh\ncase "$*" in *--dump-single-json*) cat ${quote(join(tools, "info"))};; *--format=18*) cp ${quote(join(media, "v.mp4"))} media.mp4;; *) exit 1;; esac\n`, { mode: 0o755 });
+    writeFileSync(join(tools, "deno"), "", { mode: 0o755 });
+  }
   if (on) {
     const file = join(extension, "manifest.json"), m = JSON.parse(readFileSync(file));
     m.host_permissions = m.optional_host_permissions; delete m.optional_host_permissions;
@@ -51,7 +63,7 @@ async function start(on) {
   writeFileSync(log, "");
   const program = spawn(join(ROOT, "target/debug/examples/browser_test"), [app, `127.0.0.1:${site.port}`, join(work, "ca.pem")], { stdio: ["ignore", "pipe", "inherit"] });
   await new Promise((ok, no) => { program.stdout.once("data", ok); program.once("exit", () => no(new Error("the app did not start"))); });
-  const host = join(dir, "host.sh"), quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`;
+  const host = join(dir, "host.sh");
   writeFileSync(host, `#!/bin/sh\nexport UDM_DATA_DIR=${quote(app)} UDM_LOG=${quote(log)} UDM_HOST=${quote(join(ROOT, "target/debug/udm-host"))}\nexec ${quote(process.execPath)} ${quote(join(HERE, "host.mjs"))} "$@"\n`);
   chmodSync(host, 0o755);
   writeFileSync(join(profile, "NativeMessagingHosts/org.udm.host.json"), JSON.stringify({ name: "org.udm.host", description: "test", path: host, type: "stdio", allowed_origins: [`chrome-extension://${ID}/`] }));
@@ -118,6 +130,7 @@ async function detection(b) {
       const buttons = o.buttons ?? wanted.filter((w) => w.length).length;
       const count = async () => (await texts(at)).filter((t) => isButton(t.text)).length;
       await until(async () => (await count()) === buttons, 3000);
+      if (await count() !== buttons) console.log(`      the app said ${await at.inside(`JSON.stringify([...udmMedia.players.values()].flatMap((p) => p.view.offers).map((o) => udmAnswers.get(o) ?? null)).slice(0, 600)`, ID)}`);
       expect("buttons", await count(), buttons);
     } finally { await page.close(); }
   }));
@@ -305,9 +318,50 @@ async function button(b) {
     await page.close();
   });
   await test("no script on known websites", async () => {
-    const page = await b.open("https://www.youtube.com/hls"); await sleep(1500);
+    const page = await b.open("https://www.dailymotion.com/hls"); await sleep(1500);
     expect("texts", (await texts(page)).length, 0);
     expect("script", await page.inside("1", ID).catch(() => "none"), "none");
+    await page.close();
+  });
+  // The button of known websites. `asked` counts the questions about a video.
+  const asked = () => sent(b, "options").length + sent(b, "describe").length;
+  await test("YouTube: from the button to a finished file", async () => {
+    const before = asked(), page = await b.open("https://www.youtube.com/shorts/ScMzIvxBSi4?feature=x");
+    await ready(page); await sleep(1500);
+    expect("questions before a click", asked(), before);
+    await openPanel(page); await picture(page, "youtube-button");
+    expect("the page's title", await says(page, "A short film"), true);
+    await choose(page, "360p");
+    await must("saved", () => says(page, "Saved"), 20_000);
+    const { candidate } = sent(b).at(-1).m;
+    expect("sent", [candidate.url, candidate.kind], ["https://www.youtube.com/watch?v=ScMzIvxBSi4", "site"]);
+    check(b, "A website film.mp4", [360, true, 12]);
+    await page.run(`leave("/")`);
+    await page.run(`document.body.append("changed")`);
+    await must("no button on a page that names no video", async () => !(await page.run(`[...document.documentElement.children].some((e) => e.popover === "manual" && e.style.display !== "none")`)));
+    await page.close();
+  });
+  await test("YouTube: no button with DRM or without a video page", async () => {
+    for (const path of ["embed/drmdrmdrm00", "hls"]) {
+      const page = await b.open(`https://www.youtube.com/${path}`);
+      await must("the player", () => page.run(`document.querySelector("video")?.currentTime > 0`)); await sleep(1500);
+      expect(path, (await texts(page)).length, 0);
+      await page.close();
+    }
+  });
+  await test("YouTube inside another website", async () => {
+    const page = await b.open("https://site.test/embeds");
+    const t = await must("the frame", async () => (await b.targets((t) => t.type === "iframe" && t.url.includes("/embed/")))[0]), frame = await b.attach(t.targetId);
+    await ready(frame);
+    await page.close();
+  });
+  await test("Facebook: a button only on posts that name one video", async () => {
+    const page = await b.open("https://www.facebook.com/feed");
+    await page.run(`document.querySelectorAll("video").forEach((v) => { v.style.height = "180px"; })`);
+    await ready(page); await sleep(1500);
+    expect("buttons", (await texts(page)).filter((t) => isButton(t.text)).length, 1);
+    await openPanel(page);
+    expect("asked about", sent(b, "options").at(-1).m.candidate.url, "https://www.facebook.com/watch/?v=111");
     await page.close();
   });
   await test("turning it off removes everything", async () => {
@@ -350,13 +404,25 @@ async function popupDownload(b) {
     await p.close(); await page.close();
   });
 }
+async function websiteDownload(b) {
+  await test("from a website's page to a finished file", async () => {
+    const { page, p } = await popupOn(b, "www.youtube.com/watch?v=aqz-KE-bpKQ");
+    await must("the table", () => p.run(`document.querySelectorAll("#links tbody tr").length === 2`));
+    await picture(p, "website");
+    await p.run(`[...document.querySelectorAll("#links tbody tr")].find((r) => r.textContent.includes("360p")).querySelector("button").click()`);
+    await must("saved", () => p.run(`document.getElementById("jobs").textContent.includes("Saved")`), 20_000);
+    check(b, "A website film (1).mp4", [360, true, 12]);
+    await p.close(); await page.close();
+  });
+}
 async function popups(b, where) {
   const LIST = [
     ["site.test/direct", "Media found", ["v.mp4"]], ["site.test/hls", "Media found", ["master.m3u8"]], ["site.test/dash", "Media found", ["manifest.mpd"]],
     ["site.test/formats", "Media found", ["v.webm", "v.mp4"]], ["site.test/two-unclear", "cannot tell which stream", ["master.m3u8", "master.m3u8"]],
     ["site.test/drm", "Protected by DRM", []], ["site.test/pieces", "in pieces", []], ["site.test/text", "No download found", []],
     ["site.test/known-media", "X: download not allowed", []], ["site.test/blog", "A Vimeo player is inside this page.", []],
-    ["www.youtube.com/watch", "YouTube: no video found here", []], ["www.dailymotion.com/framed", "A Dailymotion player is inside this page.", []], ["www.dailymotion.com/consent", "Dailymotion: no video found here", []], ["www.youtube.com/hls", "Found on this page", []], ["www.youtube.com/drm", "Not possible. The video is protected by DRM.", []], ["www.netflix.com/watch", "Protected by DRM", []],
+    ["www.youtube.com/watch", "YouTube: open one video", []],
+    ["www.youtube.com/watch?v=aqz-KE-bpKQ", where === "on" ? "YouTube: ready to save" : "YouTube: website downloads are off", []], ["www.dailymotion.com/framed", "A Dailymotion player is inside this page.", []], ["www.dailymotion.com/consent", "Dailymotion: no video found here", []], ["www.youtube.com/hls", "Found on this page", []], ["www.youtube.com/drm", "Not possible. The video is protected by DRM.", []], ["www.netflix.com/watch", "Protected by DRM", []],
     ["site.test/outer", where === "on" ? "Media found" : "another site", where === "on" ? ["master.m3u8"] : []],
   ];
   for (const [url, state, names] of LIST) await test(`popup (${where}) ${url}`, async () => {
@@ -378,12 +444,23 @@ async function realWebsites() {
   const PAGES = process.argv.length > 3 ? process.argv.slice(3) : ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/",
     "https://www.dailymotion.com/video/x84sh87", "https://www.facebook.com/watch/?v=10153231379946729", "https://www.instagram.com/p/fA9uwTtkSN/",
     "https://www.tiktok.com/@scout2015/video/6718335390845095173", "https://www.twitch.tv/twitch", "https://www.netflix.com/title/80057281"];
-  const b = await start(false), pages = await Promise.all(PAGES.map((u) => b.open(u)));
+  const b = await start(!!process.env.UDM_TEST_TOOLS), pages = await Promise.all(PAGES.map((u) => b.open(u)));
   await until(async () => (await Promise.all(pages.map((p) => p.run(`[...document.querySelectorAll("video")].some((v) => v.readyState > 1)`).catch(() => false)))).every(Boolean), 20_000);
   for (const [i, page] of pages.entries()) {
     console.log(`\n${PAGES[i]}`);
     try {
       await b.cdp("Target.activateTarget", { targetId: page.targetId });
+      if (process.env.UDM_TEST_TOOLS) {
+        const there = await until(() => says(page, BIG), 8000);
+        await picture(page, `real-${i}-button`);
+        console.log(`  button on the video: ${there ? "yes" : "no"}`);
+        if (there) {
+          await press(page, BIG);
+          const ok = await until(() => says(page, "Size"), 60_000);
+          await picture(page, `real-${i}-panel`);
+          console.log(`  its panel: ${ok ? (await texts(page)).map((t) => t.text).filter((t) => /^(\d+p\d*|HD|SD)$/.test(t)).join(", ") : JSON.stringify((await texts(page)).map((t) => t.text))}`);
+        }
+      }
       const url = await page.run("location.href"), [tab] = await b.targets((t) => t.type === "tab" && t.url === url);
       if (url !== PAGES[i]) console.log(`  now at ${url}`);
       await b.cdp("Extensions.triggerAction", { id: ID, targetId: tab.targetId });
@@ -393,6 +470,16 @@ async function realWebsites() {
       await until(() => p.run(`!document.getElementById("find").disabled && !document.getElementById("panel").hidden`), 20_000);
       console.log((await p.run(`document.getElementById("panel").innerText`)).replace(/^/gm, "  "));
       console.log(`  (players: ${await page.run(`JSON.stringify([...document.querySelectorAll("video")].map((v) => { const r = v.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), v.currentSrc.slice(0, 30), v.readyState, v.mediaKeys !== null]; }))`)})`);
+      if (process.env.UDM_TEST_TOOLS && await p.run(`document.querySelectorAll("#links li").length > 0`)) {
+        await must("the table", () => p.run(`document.querySelectorAll("#links tbody tr").length > 0`), 60_000);
+        console.log((await p.run(`[...document.querySelectorAll("#links tbody tr")].map((r) => [...r.cells].slice(0, 3).map((c) => c.innerText.replace("\\n", " ")).join(" | ")).join("\\n")`)).replace(/^/gm, "  "));
+        await picture(p, `real-${i}-table`);
+        // The smallest video is the last one before the sound.
+        await p.run(`[...document.querySelectorAll("#links tbody tr")].filter((r) => !r.textContent.includes("Sound only")).at(-1).querySelector("button").click()`);
+        await must("saved", () => p.run(`document.getElementById("jobs").textContent.includes("Saved")`), 120_000);
+        const name = await p.run(`document.querySelector("#jobs strong").textContent`);
+        console.log(`  saved ${name}: ${execFileSync("ffprobe", ["-v", "error", "-show_entries", "stream=codec_name,height:format=duration", "-of", "csv=p=0", join(b.downloads, name)]).toString().trim().replaceAll("\n", " ")}`);
+      }
       await picture(page, `real-${i}`); await picture(p, `real-${i}-popup`);
       await p.close();
     } catch (e) { console.log(`  could not be checked: ${e.message}`); }
@@ -404,7 +491,7 @@ if (websites) await realWebsites();
 const [on, off] = await Promise.all([start(true), start(false)]);
 try {
   await Promise.all([
-    (async () => { await detection(on); await popups(on, "on"); await button(on); })(),
+    (async () => { await detection(on); await popups(on, "on"); await button(on); await websiteDownload(on); })(),
     (async () => {
       await test("asks for no website access at first", async () => {
         const p = await off.popup.run(`chrome.permissions.getAll()`);

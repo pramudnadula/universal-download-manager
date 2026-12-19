@@ -16,6 +16,9 @@ impl Site for YouTube {
     fn media_hosts(&self) -> &'static [&'static str] {
         &["googlevideo.com"]
     }
+    fn tool(&self) -> bool {
+        true
+    }
     fn message(&self) -> &'static str {
         "YouTube does not let other apps save its videos. If you uploaded this video, you can download it in YouTube Studio."
     }
@@ -32,7 +35,9 @@ impl Site for YouTube {
             [id] if under(url, &["youtu.be"]) => id.into(),
             _ => return None,
         };
-        plain(&id).filter(|i| i.len() == 11).map(|i| format!("https://www.youtube.com/watch?v={i}"))
+        plain(&id)
+            .filter(|i| i.len() == 11 && *i != "videoseries")
+            .map(|i| format!("https://www.youtube.com/watch?v={i}"))
     }
     fn serves_video(&self, url: &Url) -> bool {
         under(url, &["googlevideo.com"])

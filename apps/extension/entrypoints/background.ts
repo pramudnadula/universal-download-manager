@@ -1,10 +1,11 @@
 import { browser } from "wxt/browser";
-import { options, progress, propose, takeOver as hand } from "../lib/app";
+import { options, progress, propose, takeOver as hand, websites } from "../lib/app";
 import { sync } from "../lib/button";
 import { scan } from "../lib/page";
 import { forget, forgetAll, known, ofDocument, watchResponses } from "../lib/register";
 import { remember } from "../lib/sent";
-import { candidate, cleanTitle, describe, isWebLink, kindFor, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
+import { videoOf } from "../lib/videos";
+import { candidate, cleanTitle, describe, isWebLink, kindFor, mayTakeOver, parseAsk, siteOf, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
 
@@ -45,8 +46,10 @@ export default defineBackground(() => {
     }));
   });
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
-    const url = info.linkUrl ?? info.srcUrl;
     if (info.menuItemId !== MENU) return;
+    const direct = info.linkUrl ?? info.srcUrl;
+    // Players of known websites have no direct link, but their page has one.
+    const url = !isWebLink(direct) && siteOf(info.pageUrl) ? info.pageUrl : direct;
     if (!isWebLink(url)) {
       await report({ type: "verdict", decision: "refused", message: "This item has no direct link. Try Find media in the extension's menu." });
       return;
@@ -70,13 +73,14 @@ export default defineBackground(() => {
       if (ask.type === "known") return ofDocument(id, sender.frameId ?? 0, (sender as { documentId?: string }).documentId, ask.start);
       if (ask.type === "page") return { title: cleanTitle(tab!.title), site: isWebLink(tab!.url) ? new URL(tab!.url).hostname : undefined };
       if (ask.type === "progress") return progress(ask.id);
-      const kind = kindFor(ask.url, await known(id, ask.url));
+      if (ask.type === "websites") return websites();
+      const kind = videoOf(ask.url) === ask.url ? "site" : kindFor(ask.url, await known(id, ask.url));
       if (!kind) return { type: "error", code: "reload_page" } satisfies Reply;
       // This question comes before the user chose anything, so it has no title.
       if (ask.type === "options") return options(candidate(ask.url, tab!.url, false, kind));
       const c = candidate(ask.url, tab!.url, false, kind, ask.title ?? tab!.title);
       const r = await propose(c, ask.pick, ask.again);
-      if (r.type === "accepted") await remember(r.id, ask.url);
+      if (r.type === "accepted" && kind !== "site") await remember(r.id, ask.url);
       return r;
     };
     void answer().then(respond, () => respond({ type: "error", code: "failed" }));

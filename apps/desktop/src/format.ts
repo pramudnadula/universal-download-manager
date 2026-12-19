@@ -37,6 +37,9 @@ const ERRORS: Record<string, string> = {
   live_stream: "This is a live stream. Only finished media is supported.",
   ffmpeg_missing: "This media has separate sound and video. Install FFmpeg, then try again.",
   ffmpeg_failed: "FFmpeg could not join the sound and video.",
+  site_tool_off: "Website downloads are off. Turn them on in Settings, then try again.",
+  site_failed: "yt-dlp could not save this video. The website may have changed. Update yt-dlp in Settings, then try again.",
+  video_unavailable: "This video is not available. It may be private, removed or limited to some countries.",
   unsupported_format: "This type of stream is not supported.",
   unrecognised_manifest: "The app could not confirm that this stream is unprotected.",
 };
@@ -79,11 +82,17 @@ export function trackText(c: Choice): string {
 }
 /** Only what is known, such as "1080p50 · MP4 · H.264 · about 45 MB". */
 export function optionText(c: Choice, sound = false): string {
-  const main = sound ? "Sound only" : c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Video";
+  const main = sound ? "Sound only" : c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : c.name ?? "Video";
   return [main, sound && trackText(c), c.format.toUpperCase(), c.codec, c.size && `${c.exact ? "" : "about "}${bytes(c.size)}`].filter(Boolean).join(" · ");
 }
 /** Streams may offer several qualities. */
 export const isStream = (url: string) => URL.canParse(url) && /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
+/** Pages of websites whose videos the app can save. */
+export const isOn = (url: string, hosts: string[]) => {
+  if (!URL.canParse(url)) return false;
+  const { hostname, pathname } = new URL(url);
+  return pathname !== "/" && hosts.some((h) => hostname === h || hostname.endsWith(`.${h}`));
+};
 /** One link per line. Other text is ignored. */
 export const linksIn = (text: string) =>
   [...new Set(text.split(/\s+/).filter((t) => /^https?:\/\/\S+$/i.test(t)))];

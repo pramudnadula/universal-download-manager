@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Assistant, type DataClass, type Help, type NewAssistant, type RulesInfo } from "./api";
+import { api, type Assistant, type DataClass, type Help, type NewAssistant, type RulesInfo, type Tools } from "./api";
 import type { Run } from "./AddForm";
 
 const DATA: [DataClass, string][] = [
@@ -10,6 +10,42 @@ export function helpText(h: Help): string {
   if (h.status === "off") return "Set up the assistant in Settings first.";
   if (h.status === "failed") return h.message;
   return `Nothing was sent. Allow "${DATA.find(([d]) => d === h.missing)![1]}" in Settings first.`;
+}
+
+export function WebsiteSettings({ run }: { run: Run }) {
+  const [tools, setTools] = useState<Tools | null>(null);
+  const [asked, setAsked] = useState(false);
+  const [busy, setBusy] = useState("");
+  const load = useCallback(() => run(api.tools().then(setTools)), [run]);
+  useEffect(() => void load(), [load]);
+  if (!tools) return null;
+  const work = (text: string, job: Promise<Tools>) => {
+    setBusy(text); setAsked(false);
+    void run(job.then(setTools).finally(() => setBusy("")));
+  };
+  const sites = tools.sites.join(" and ");
+  return (
+    <section>
+      <h2>Website downloads</h2>
+      <p className="hint">Saves public videos from {sites} with yt-dlp, a separate open-source program. Videos with DRM, and videos that need a payment or an account, are not saved.</p>
+      {!tools.available ? <p>There is no yt-dlp for this computer.</p>
+        : busy || tools.installing ? <p role="status">{busy || "Fetching the programs"}</p>
+        : tools.on ? <>
+          <p>On. yt-dlp {tools.version}.</p>
+          {!tools.ffmpeg && <p className="hint">Install FFmpeg to get the higher qualities. Without it, only files that already contain sound are offered.</p>}
+          <div className="row">
+            <button onClick={() => work("Looking for a new version", api.updateTools())}>Update yt-dlp</button>
+            <button onClick={() => work("Turning off", api.turnTools(false))}>Turn off</button>
+          </div></>
+        : asked ? (
+          <div className="note"><div className="grow"><strong>Turn on website downloads?</strong>
+            <p>{tools.version ? "yt-dlp is already on this computer." : "The app fetches yt-dlp and Deno from their official pages on GitHub, about 80 MB, and checks both files."}</p>
+            <p>The terms of {sites} may forbid downloading. Save only videos that you made or may copy.</p></div>
+            <button onClick={() => work(tools.version ? "Turning on" : "Fetching the programs. This can take a few minutes", api.turnTools(true))}>Turn on</button>
+            <button onClick={() => setAsked(false)}>Cancel</button></div>
+        ) : <button onClick={() => setAsked(true)}>Turn on website downloads</button>}
+    </section>
+  );
 }
 
 export function RulesSettings({ run }: { run: Run }) {

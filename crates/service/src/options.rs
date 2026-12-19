@@ -59,15 +59,19 @@ enum Inner {
 impl Service {
     /// Reads every list of a stream, but no media. Nothing is added or saved.
     pub async fn options(&self, mut c: Candidate, private_confirmed: bool) -> Result<Options> {
-        c.url = c.url.trim().to_string();
-        if c.kind == DownloadKind::File {
-            c.kind = crate::kind_of(&c.url);
-        }
+        self.settle(&mut c);
         let approve = |c: &Candidate| policy::approve(DownloadId::new(), c, &self.context_for(c, private_confirmed));
         let mut job = match approve(&c) {
             Ok(job) => job,
             Err(verdict) => return Ok(Options::NotAllowed { verdict }),
         };
+        if c.kind == DownloadKind::Site {
+            return match self.look_at(&job, false).await {
+                Ok(v) => Ok(Options::Found(v.found.clone())),
+                Err(ServiceError::Refused(r)) => Ok(Options::NotAllowed { verdict: verdict(r) }),
+                Err(e) => Err(e),
+            };
+        }
         let work = async {
             if c.kind == DownloadKind::File {
                 let meta = self.0.engine.check(&job).await?;
@@ -244,7 +248,7 @@ fn short(text: &Option<String>) -> Option<String> {
 }
 
 /// The first codec that people know by name.
-fn codec(list: &str) -> Option<String> {
+pub(crate) fn codec(list: &str) -> Option<String> {
     const NAMES: [(&str, &str); 14] = [
         ("avc", "H.264"),
         ("hvc1", "H.265"),

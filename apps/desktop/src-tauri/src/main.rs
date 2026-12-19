@@ -45,6 +45,7 @@ fn main() {
             let store = Store::open(&data.join("udm.db"))?;
             let service =
                 tauri::async_runtime::block_on(async { Service::start(store, &downloads, Tuning::default()) })?;
+            service.use_tools(&data.join("tools"))?;
             let mut events = service.events();
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -144,6 +145,9 @@ fn main() {
             commands::allow_assistant_data,
             commands::explain_failure,
             commands::suggest_name,
+            commands::website_tools,
+            commands::turn_website_tools,
+            commands::update_website_tools,
         ])
         .build(tauri::generate_context!())
         .expect("the app could not start");

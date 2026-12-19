@@ -4,8 +4,9 @@ import { PageMedia, shared, titleOf, type View } from "../lib/engine";
 import { showDownloads, TABLE_STYLE, type Actions } from "../lib/list";
 import type { Item } from "../lib/media";
 import { findSpot, position, type Spot } from "../lib/place";
-import { cleanTitle, type Reply } from "../lib/protocol";
+import { cleanTitle, siteOf, type Reply } from "../lib/protocol";
 import type { News } from "../lib/register";
+import { videoNear, videoOf } from "../lib/videos";
 
 const LABEL = "Download this video";
 const STYLE = `
@@ -119,16 +120,17 @@ class Button {
     this.moved();
   }
   private fill() {
-    const own = titleOf(this.player), text = make("div"), title = make("strong", "", cleanTitle(own ?? document.title)), site = make("span", "", location.hostname);
+    const own = this.view.offers[0]?.title ?? titleOf(this.player), text = make("div"), title = make("strong", "", cleanTitle(own ?? document.title)), from = make("span", "", location.hostname);
     const picture = pictureOf(this.player);
-    text.append(title, site);
+    text.append(title, from);
     this.about.replaceChildren(...(picture ? [picture] : []), text);
     // In a frame, the page around it knows the title and the website.
     if (window !== top) void send<{ title?: string; site?: string }>({ type: "page" }).then((p) => {
       if (!own && p.title) title.textContent = p.title;
-      if (p.site) site.textContent = p.site;
+      if (p.site) from.textContent = p.site;
     });
-    this.note.textContent = this.view.sure ? "" : "This page has several videos, so check the name.";
+    const site = this.view.offers[0]?.kind === "site" ? siteOf(this.view.offers[0].url)?.name : undefined;
+    this.note.textContent = site ? `${site}'s terms may forbid this. Save only videos that you may copy.` : this.view.sure ? "" : "This page has several videos, so check the name.";
     showDownloads({ list: this.list, note: this.note, jobs: this.jobs }, this.view.offers, this.act, {
       names: this.view.offers.length > 1, known: (o) => this.answers.get(o),
       running: (t) => { if (t !== this.running) { this.running = t; this.name(); this.moved(); } },
@@ -183,6 +185,43 @@ export default defineUnlistedScript(() => {
   const buttons = new Map<HTMLMediaElement, Button>();
   let off = false, waiting = false;
 
+  // On YouTube and Facebook the app works with the link of the video's page.
+  // Until a click, it is asked only whether website downloads are on.
+  const site = siteOf(location.href);
+  let state: "none" | "off" | "ready" = "none", asking = false, next = 0, pause = 2000;
+  const askState = () => {
+    if (asking || Date.now() < next || document.visibilityState !== "visible") return;
+    asking = true;
+    void send({ type: "websites" }).then((r) => {
+      asking = false; next = Infinity;
+      if (r.type === "websites") state = r.state;
+      // An app that is not open yet can answer later.
+      else if (!off && r.type === "error" && r.code !== "bad_request" && r.code !== "version_mismatch") {
+        next = Date.now() + pause; setTimeout(redraw, pause + 50); pause = Math.min(pause * 2, 60_000);
+      }
+      redraw();
+    });
+  };
+  /** The video pages of the players that can be seen. */
+  function pages(): Map<HTMLMediaElement, View> {
+    const all = new Map<HTMLMediaElement, View>(), here = videoOf(location.href);
+    askState();
+    if (state === "none") return all;
+    const shown = [...media.players].flatMap(([e, p]) => {
+      const r = visible(e);
+      if (!r) return [];
+      const area = Math.max(0, Math.min(r.right, innerWidth) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, innerHeight) - Math.max(r.top, 0));
+      return [{ e, area, encrypted: p.encrypted }];
+    }).sort((a, b) => b.area - a.area);
+    shown.forEach(({ e, encrypted }, i) => {
+      // The address belongs to the main player. Posts name their own video.
+      const url = here && !i ? here : site!.name === "Facebook" ? videoNear(e) : undefined;
+      if (!url || encrypted) return;
+      const title = url === here ? cleanTitle(document.title)?.replace(/ [-|] (YouTube|Facebook)$/, "") : undefined;
+      all.set(e, { offers: [{ url, kind: "site", title: title || `${site!.name} video` }], sure: true });
+    });
+    return all;
+  }
   const visible = (e: HTMLMediaElement) => {
     const r = e.getBoundingClientRect();
     return e instanceof HTMLVideoElement && r.width >= 160 && r.height >= 90 && r.bottom >= 40 && r.top <= innerHeight - 30 && r.right > 0 && r.left < innerWidth
@@ -192,7 +231,12 @@ export default defineUnlistedScript(() => {
     if (off) return;
     const taken: DOMRect[] = [];
     const seen = document.visibilityState === "visible";
+    const own = site ? pages() : undefined;
     const wanted = [...media.players].flatMap(([e, p]) => {
+      if (own) {
+        const view = own.get(e);
+        return view ? [{ e, r: e.getBoundingClientRect(), view }] : [];
+      }
       const r = p.view.offers.length ? visible(e) : undefined;
       if (!r) return [];
       if (seen) for (const o of p.view.offers) answers.want(o);
@@ -207,13 +251,13 @@ export default defineUnlistedScript(() => {
     }).slice(0, 12);
     for (const [e, b] of buttons) if (!keep.some((k) => k.e === e)) {
       // A player that is only scrolled away keeps its panel and progress.
-      if (media.players.get(e)?.view.offers.length && e.isConnected) b.hide();
+      if ((site || media.players.get(e)?.view.offers.length) && e.isConnected) b.hide();
       else { b.remove(); buttons.delete(e); size.unobserve(e); }
     }
     for (const { e, r, view } of keep) {
       let b = buttons.get(e);
       if (!b) { buttons.set(e, b = new Button(e, answers, act, redraw, stop)); size.observe(e); }
-      b.offer(view, titleOf(e)); b.place(r);
+      b.offer(view, own ? view.offers[0]?.title : titleOf(e)); b.place(r);
     }
   }
   const redraw = () => {
@@ -226,7 +270,7 @@ export default defineUnlistedScript(() => {
     add: ({ url, title }, pick, again) => send({ type: "add", url, title, pick, again }),
     progress: (id) => send({ type: "progress", id }),
   };
-  const answers = new Answers(act.options, redraw);
+  const answers = (shared.udmAnswers = new Answers(act.options, redraw));
   const size = new ResizeObserver(redraw);
   const media = (shared.udmMedia = new PageMedia(redraw));
   const heard = (m: News) => { if (m?.type === "media") media.add(m.items); };
@@ -241,7 +285,7 @@ export default defineUnlistedScript(() => {
   const full = () => { for (const b of buttons.values()) b.raise(); redraw(); fade(); };
   const moves = () => { if (document.fullscreenElement) fade(); };
   const LISTENERS: [EventTarget, string, () => void][] = [
-    [window, "scroll", redraw], [window, "resize", redraw], [document, "visibilitychange", redraw], [document, "fullscreenchange", full], [document, "pointermove", moves],
+    [window, "scroll", redraw], [window, "resize", redraw], [document, "visibilitychange", () => { next = 0; redraw(); }], [document, "fullscreenchange", full], [document, "pointermove", moves],
   ];
   for (const [at, type, f] of LISTENERS) at.addEventListener(type, f, { capture: true, passive: true });
   media.start();

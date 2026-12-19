@@ -63,6 +63,17 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   app's real answers. The fallback for an older app was tested with a stand-in app.
 - Choosing quality, sound and subtitles in the app's window, with stand-in answers
   from the app.
+- Website downloads with yt-dlp and Deno: fetching and checking both programs, the
+  list of qualities, and real downloads from YouTube and Facebook, also from the
+  real page through the extension in hidden Chrome. See
+  [which qualities](website-support.md#compatibility). Pausing and continuing was
+  tested on YouTube. Cancelling, refusals and most failures were tested with a
+  script in place of yt-dlp. Run the real
+  test with `cargo test -p udm-service --test tool -- --ignored`.
+- The download button on the real YouTube and Facebook video pages, with its list of
+  real qualities, in hidden Chrome without an account. Saving from it, YouTube players
+  inside other websites, and lists of Facebook posts were tested on local copies.
+- Turning website downloads on in the app's window, with stand-in answers.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.
 
@@ -80,7 +91,9 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   button on real video sites. Players that hide their links are not found.
 - The button together with the app's window, in a browser that people use.
 - The extension on Reddit, and on Vimeo and X beyond what the table says.
-- Options of real websites, and video or sound formats other than those above.
+- The button in Facebook's real feed, which needs an account.
+- Website downloads on Windows, Linux and Intel Macs, and YouTube in 1080p or 2160p.
+- Options of other real websites, and formats other than those above.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
 

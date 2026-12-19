@@ -5,7 +5,7 @@ export type State =
   | "checking" | "queued" | "running" | "paused" | "processing" | "completed" | "failed" | "cancelled";
 
 export interface Download {
-  id: string; name: string; kind: "file" | "hls" | "dash"; state: State; site: string; folder: string; path: string;
+  id: string; name: string; kind: "file" | "hls" | "dash" | "site"; state: State; site: string; folder: string; path: string;
   total: number | null; received: number; errorCode: string | null; errorDetail: string | null; priority: number;
   createdAt: number; finishedAt: number | null; scheduleId: number | null; revision: number;
 }
@@ -45,6 +45,8 @@ export interface BrowserState {
   available: boolean; browsers: { name: string; connected: boolean; withChrome: boolean }[]; waiting: Extension[]; approved: Extension[];
 }
 export interface RulesInfo { id: string; name: string; version: number; sites: string[]; publisherKey: string; enabled: boolean }
+/** yt-dlp, the separate program that saves videos from websites. */
+export interface Tools { available: boolean; on: boolean; installing: boolean; version: string | null; ffmpeg: boolean; sites: string[]; hosts: string[] }
 export type DataClass = "error_code" | "filename" | "host";
 export interface Assistant { id: number; kind: "local" | "remote"; name: string; endpoint: string | null; model: string; allowed: string[] }
 export interface NewAssistant { kind: "local" | "remote"; model: string; endpoint: string | null; apiKey: string | null }
@@ -99,6 +101,9 @@ export const api = {
   installRules: (agree: boolean) => invoke<void>("install_rules", { agree }),
   enableRules: (id: string, on: boolean) => invoke<void>("enable_rules", { id, on }),
   removeRules: (id: string) => invoke<void>("remove_rules", { id }),
+  tools: () => invoke<Tools>("website_tools"),
+  turnTools: (on: boolean) => invoke<Tools>("turn_website_tools", { on }),
+  updateTools: () => invoke<Tools>("update_website_tools"),
   assistant: () => invoke<Assistant | null>("get_assistant"),
   setAssistant: (provider: NewAssistant) => invoke<void>("set_assistant", { provider }),
   removeAssistant: () => invoke<void>("remove_assistant"),

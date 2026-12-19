@@ -1,6 +1,6 @@
 //! Describes a video page of a website that the app knows.
 
-use crate::Service;
+use crate::{Save, Service};
 use base64::Engine;
 use serde::Serialize;
 use std::time::Duration;
@@ -18,7 +18,9 @@ pub struct SiteInfo {
     pub site: &'static str,
     pub name: &'static str,
     pub drm: bool,
-    pub message: &'static str,
+    pub message: String,
+    /// Whether the app can save the video of this page.
+    pub save: Save,
     /// The details are missing when the site does not give them without an account.
     pub title: Option<String>,
     pub author: Option<String>,
@@ -89,7 +91,8 @@ impl Service {
             site: site.id(),
             name: site.name(),
             drm: site.access() == Access::Drm,
-            message: site.message(),
+            message: self.not_yet(site, page).unwrap_or_else(|| site.message().into()),
+            save: self.can_save(page),
             title: None,
             author: None,
             seconds: None,
@@ -104,6 +107,10 @@ impl Service {
             lookup_text: String::new(),
             official_way: site.official_way(),
         };
+        if info.link == LinkKind::Other && site.tool() && self.tools().available {
+            info.save = Save::OpenVideo;
+            info.message = "Open the page of one video, then look again.".into();
+        }
         info.lookup = self.look_up(site, &url, &mut info, max_thumbnail).await;
         info.lookup_text = info.lookup.text(info.name);
         Some(info)

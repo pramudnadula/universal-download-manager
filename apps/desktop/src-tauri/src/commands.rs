@@ -15,7 +15,7 @@ use udm_link::{
 };
 use udm_service::{
     AddOptions, Added, CategoryRule, Destination, LibraryItem, Options, Schedule, Service, ServiceError, Settings,
-    SiteInfo, StoreError, View,
+    SiteInfo, StoreError, ToolsState, View,
     assistant::{AiProvider, Help, NewProvider},
     site_rules::RulesInfo,
 };
@@ -300,6 +300,22 @@ pub fn enable_rules(s: Svc, id: String, on: bool) -> Reply<()> {
 #[tauri::command(async)]
 pub fn remove_rules(s: Svc, id: String) -> Reply<()> {
     Ok(s.store().remove_rules(&id)?)
+}
+
+// Website downloads
+
+#[tauri::command(async)]
+pub fn website_tools(s: Svc) -> ToolsState {
+    s.tools()
+}
+/// The window shows what will be fetched before it calls this.
+#[tauri::command]
+pub async fn turn_website_tools(s: Svc<'_>, on: bool) -> Reply<ToolsState> {
+    Ok(s.turn_tools(on).await?)
+}
+#[tauri::command]
+pub async fn update_website_tools(s: Svc<'_>) -> Reply<ToolsState> {
+    Ok(s.update_tools().await?)
 }
 
 // Assistant

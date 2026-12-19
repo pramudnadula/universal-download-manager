@@ -4,7 +4,8 @@ export const HOST = "org.udm.host";
 
 export interface Candidate {
   url: string;
-  kind: "file" | "hls" | "dash";
+  /** "site" is the page of a video. The app decides whether it can save it. */
+  kind: "file" | "hls" | "dash" | "site";
   pageOrigin?: string;
   suggestedName?: string;
   /** The title of the video or page. It names the file. */
@@ -17,6 +18,8 @@ export interface SiteInfo {
   official?: { label: string; url: string };
   /** Missing in answers of an older app. */
   link?: "video" | "post" | "other"; lookupText?: string; officialWay?: string;
+  /** Whether the app can save the video of this page. */
+  save?: "no" | "off" | "ready" | "open_video";
 }
 /** One thing that the app can save, as the website describes it. */
 export interface Choice {
@@ -33,6 +36,7 @@ export type Reply =
   | { type: "duplicate"; id: string; name: string; finished: boolean }
   | { type: "renewed"; used: boolean }
   | { type: "site"; site: SiteInfo | undefined }
+  | { type: "websites"; state: "none" | "off" | "ready" }
   | { type: "ready"; approved: boolean }
   | { type: "accepted"; id: string }
   | { type: "verdict"; message: string; decision: string }
@@ -52,6 +56,7 @@ function parseSite(raw: unknown): SiteInfo | undefined {
     official: label && url?.startsWith("https://") ? { label, url } : undefined,
     link: r.link === "video" || r.link === "post" || r.link === "other" ? r.link : undefined,
     lookupText: text(r.lookupText), officialWay: text(r.officialWay),
+    save: r.save === "ready" || r.save === "off" || r.save === "open_video" ? r.save : "no",
   };
 }
 
@@ -95,6 +100,7 @@ export function parseReply(raw: unknown, requestId: string): Reply {
       name: typeof r.name === "string" ? r.name : undefined, errorCode: typeof r.errorCode === "string" ? r.errorCode : undefined,
     } };
   if (r.type === "renewed" && typeof r.used === "boolean") return { type: "renewed", used: r.used };
+  if (r.type === "websites" && (r.state === "none" || r.state === "off" || r.state === "ready")) return { type: "websites", state: r.state };
   if (r.type === "site") return { type: "site", site: parseSite(r.site) };
   const v = r.verdict as Record<string, unknown> | undefined;
   if (r.type === "verdict" && typeof v?.message === "string" && typeof v.decision === "string")
@@ -106,7 +112,7 @@ export function describe(r: Reply): string {
   if (r.type === "accepted") return "Added to the app.";
   if (r.type === "ready") return r.approved ? "Connected to the app." : "Approve this extension in the app.";
   if (r.type === "duplicate") return r.finished ? `The app already saved this as \u201c${r.name}\u201d.` : `\u201c${r.name}\u201d is already on the app's list.`;
-  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed" || r.type === "status") return "";
+  if (r.type === "qualities" || r.type === "site" || r.type === "options" || r.type === "renewed" || r.type === "status" || r.type === "websites") return "";
   if (r.type === "verdict")
     return r.decision === "needs_confirmation" ? `${r.message} Add the link in the app to confirm.` : r.message;
   switch (r.code) {
@@ -117,6 +123,9 @@ export function describe(r: Reply): string {
     case "reload_page": return "The extension was updated. Reload this page, then try again.";
     case "unreachable": return "The app could not read this stream from the site.";
     case "ffmpeg_missing": return "This video has separate sound and picture. Install FFmpeg, then try again.";
+    case "video_unavailable": return "This video is not available. It may be private, removed or limited to some countries.";
+    case "site_busy": return "The website refuses more requests for now. Try again later.";
+    case "site_failed": return "The app could not read this video. Update yt-dlp in the app's settings, then try again.";
     case "cannot_take_over": return "The app could not get the same file, so the browser kept it.";
     default: return "The app could not accept this download.";
   }
@@ -137,10 +146,11 @@ export function mediaLinks(urls: string[]): string[] {
 }
 /** Websites the app knows. The app's own modules decide; a test there keeps
  *  this list equal to them. */
-export interface KnownSite { name: string; drm: boolean; hosts: string[]; media: string[] }
+/** `tool` is true if the app can save its videos after the user turned that on. */
+export interface KnownSite { name: string; drm: boolean; tool: boolean; hosts: string[]; media: string[] }
 const KNOWN: KnownSite[] = sites;
-/** Pages where looking for media is pointless. */
-export const SKIPPED = KNOWN.flatMap((s) => s.hosts);
+/** Pages where a download button is pointless. */
+export const SKIPPED = KNOWN.filter((s) => !s.tool).flatMap((s) => s.hosts);
 function find(url: string | undefined, hosts: (s: KnownSite) => string[]): KnownSite | undefined {
   if (!isWebLink(url) || !URL.canParse(url)) return undefined;
   const host = new URL(url).hostname;
@@ -194,6 +204,8 @@ export function progressText(s: Status, speed = 0): string {
   }
 }
 const FAILED: Record<string, string> = {
+  video_unavailable: "This video is not available.", site_busy: "The website refuses more requests for now. Try again later.",
+  site_failed: "The website may have changed. Update yt-dlp in the app's settings.", site_tool_off: "Turn on website downloads in the app's settings.",
   forbidden: "The site refused access. The link may have expired.", expired_link: "The link no longer works. Reload the page.",
   login_or_paywall: "The site requires you to sign in or pay.", drm_protected: "This video is protected by DRM.",
   encrypted_stream: "This stream is encrypted, so it cannot be saved.", live_stream: "This is a live stream. Only finished videos can be saved.",
@@ -202,7 +214,7 @@ const FAILED: Record<string, string> = {
 };
 export function qualityText(c: Choice, sound = false): string {
   if (sound) return ["Sound only", trackText(c)].filter(Boolean).join(" \u00b7 ");
-  return c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Original";
+  return c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : c.name ?? "Original";
 }
 export const sizeText = (c: Choice) => (c.size ? `${c.exact ? "" : "about "}${bytes(c.size)}` : "Unknown");
 /** Only what is known, such as "1080p50 \u00b7 MP4 \u00b7 H.264 \u00b7 about 45 MB". */
@@ -217,7 +229,7 @@ export function trackText(c: Choice): string {
 }
 
 /** A request from the download button inside a page. Pages are not trusted. */
-export type Ask = { type: "known"; start: number } | { type: "options"; url: string } | { type: "page" } | { type: "progress"; id: string }
+export type Ask = { type: "known"; start: number } | { type: "options"; url: string } | { type: "page" } | { type: "websites" } | { type: "progress"; id: string }
   | { type: "add"; url: string; title?: string; pick?: Pick; again: boolean };
 function parsePick(raw: unknown): Pick | undefined {
   const r = record(raw);
@@ -236,6 +248,7 @@ export function parseAsk(raw: unknown): Ask | undefined {
   const r = raw as Record<string, unknown>;
   if (r.type === "known") return typeof r.start === "number" && Number.isFinite(r.start) ? { type: "known", start: r.start } : undefined;
   if (r.type === "page") return { type: "page" };
+  if (r.type === "websites") return { type: "websites" };
   if (r.type === "progress") return typeof r.id === "string" && /^[\w-]{1,64}$/.test(r.id) ? { type: "progress", id: r.id } : undefined;
   if (typeof r.url !== "string" || !isWebLink(r.url) || !URL.canParse(r.url)) return undefined;
   const title = typeof r.title === "string" ? { title: r.title } : {};
