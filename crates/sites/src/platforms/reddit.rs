@@ -16,6 +16,9 @@ impl Site for Reddit {
     fn message(&self) -> &'static str {
         "Reddit does not offer its videos to other apps as files, so the app cannot save them."
     }
+    fn has_posts(&self) -> bool {
+        true
+    }
     fn video(&self, url: &Url) -> Option<String> {
         let id = match path(url)[..] {
             ["r" | "user", _, "comments", id, ..] | ["comments", id, ..] => id,

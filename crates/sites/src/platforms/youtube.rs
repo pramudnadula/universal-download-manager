@@ -22,6 +22,9 @@ impl Site for YouTube {
     fn official(&self) -> Option<Official> {
         Some(Official { label: "Open YouTube Studio", url: "https://studio.youtube.com/" })
     }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("Your own uploads, in YouTube Studio.")
+    }
     fn video(&self, url: &Url) -> Option<String> {
         let id = match path(url)[..] {
             ["watch"] => query(url, "v")?,

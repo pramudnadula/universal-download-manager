@@ -3,7 +3,7 @@ use udm_core::{
     policy::{Candidate, Reason},
 };
 use udm_engine::Tuning;
-use udm_service::{AddOptions, Added, Service, Store};
+use udm_service::{AddOptions, Added, LinkKind, Lookup, Service, Store};
 
 fn open(dir: &std::path::Path) -> Service {
     Service::start(Store::open(&dir.join("a.db")).unwrap(), &dir.join("dl"), Tuning::default()).unwrap()
@@ -58,6 +58,15 @@ async fn unknown_pages_have_no_description() {
     assert!(x.site == "x" && x.title.is_none(), "a media link names its website");
     let netflix = s.describe_site("https://www.netflix.com/watch/1", 1000).await.unwrap();
     assert!(netflix.drm && netflix.title.is_none());
+    for (url, link, lookup) in [
+        ("https://www.youtube.com/", LinkKind::Other, Lookup::NotAsked),
+        ("https://www.facebook.com/watch/?v=1", LinkKind::Video, Lookup::NoService),
+        ("https://www.reddit.com/r/a/comments/1abc/b/", LinkKind::Post, Lookup::NoService),
+    ] {
+        let i = s.describe_site(url, 1000).await.unwrap();
+        assert_eq!((i.link, i.lookup), (link, lookup), "{url}");
+        assert!(i.lookup_text.ends_with('.') && i.title.is_none());
+    }
 }
 
 /// Asks the real websites. Run it by hand:
@@ -76,5 +85,20 @@ async fn official_services_describe_videos() {
         println!("{url}: {:?} {:?} {:?}s", i.title, i.author, i.seconds);
         assert!(i.title.as_deref().unwrap().contains(title), "{url}");
         assert!(i.thumbnail.as_deref().unwrap().starts_with("data:image/"), "{url}");
+        assert_eq!(i.lookup, Lookup::Found, "{url}");
+    }
+    for (url, want) in [
+        ("https://www.youtube.com/watch?v=aaaaaaaaaaa", Lookup::Refused),
+        ("https://vimeo.com/1", Lookup::Refused),
+        ("https://www.dailymotion.com/video/x00000000", Lookup::Refused),
+        ("https://x.com/jack/status/20", Lookup::Partly),
+        ("https://x.com/jack/status/2", Lookup::Refused),
+        // TikTok also answers for videos that do not exist.
+        ("https://www.tiktok.com/@scout2015/video/6718335390845095173", Lookup::Empty),
+        ("https://www.tiktok.com/@scout2015/video/1", Lookup::Empty),
+    ] {
+        let i = s.describe_site(url, 40 << 10).await.unwrap();
+        println!("{url}: {:?} {}", i.lookup, i.lookup_text);
+        assert_eq!(i.lookup, want, "{url}");
     }
 }

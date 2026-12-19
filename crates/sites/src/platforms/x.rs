@@ -19,6 +19,12 @@ impl Site for X {
     fn message(&self) -> &'static str {
         "We could not confirm that X lets people save its videos with other apps, so this app does not offer them."
     }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("X Premium members can download some videos in X's own app.")
+    }
+    fn has_posts(&self) -> bool {
+        true
+    }
     fn video(&self, url: &Url) -> Option<String> {
         match path(url)[..] {
             [user, "status", id, ..] => Some(format!("https://x.com/{}/status/{}", plain(user)?, digits(id)?)),

@@ -11,7 +11,7 @@ mod sites;
 
 pub use options::{Choice, Found, Options};
 use serde::{Deserialize, Serialize};
-pub use sites::SiteInfo;
+pub use sites::{LinkKind, Lookup, SiteInfo};
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},

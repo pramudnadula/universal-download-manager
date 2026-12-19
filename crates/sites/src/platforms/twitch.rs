@@ -17,10 +17,13 @@ impl Site for Twitch {
         &["ttvnw.net", "twitchcdn.net"]
     }
     fn message(&self) -> &'static str {
-        "Twitch gives clip files only to the channel's owner and editors, and this app cannot connect to it yet."
+        "Twitch's terms forbid downloading, except where Twitch itself offers it."
     }
     fn official(&self) -> Option<Official> {
         Some(Official { label: "Open your Twitch dashboard", url: "https://dashboard.twitch.tv/" })
+    }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("A channel's owner and editors can download its videos in the dashboard.")
     }
     fn video(&self, url: &Url) -> Option<String> {
         match path(url)[..] {

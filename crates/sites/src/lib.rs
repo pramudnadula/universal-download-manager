@@ -18,6 +18,15 @@ pub enum Access {
     Drm,
 }
 
+/// What a link of the site leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leads {
+    Video,
+    /// A post that may hold a video, a picture or only text.
+    Post,
+    Other,
+}
+
 /// A page where the site itself lets people get their files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Official {
@@ -53,6 +62,21 @@ pub trait Site: Sync {
     fn message(&self) -> &'static str;
     fn official(&self) -> Option<Official> {
         None
+    }
+    /// How people get the file in a way that the site offers, if we found one.
+    fn official_way(&self) -> Option<&'static str> {
+        None
+    }
+    /// True if a link of the site can also be a post without a video.
+    fn has_posts(&self) -> bool {
+        false
+    }
+    fn leads(&self, url: &Url) -> Leads {
+        match self.video(url) {
+            None => Leads::Other,
+            Some(_) if self.has_posts() => Leads::Post,
+            Some(_) => Leads::Video,
+        }
     }
     /// The plain link of a video page, without tracking details.
     fn video(&self, url: &Url) -> Option<String>;
@@ -196,6 +220,7 @@ mod tests {
             ("https://www.twitch.tv/videos/123?t=1h", "twitch", "https://www.twitch.tv/videos/123"),
             ("https://www.twitch.tv/me/clip/Funny-Clip_1", "twitch", "https://clips.twitch.tv/Funny-Clip_1"),
             ("https://old.reddit.com/r/videos/comments/1abc/title/", "reddit", "https://www.reddit.com/comments/1abc"),
+            ("https://www.netflix.com/gb/title/81", "netflix", "https://www.netflix.com/title/81"),
             ("https://www.netflix.com/watch/81?trackId=2", "netflix", "https://www.netflix.com/title/81"),
         ] {
             assert_eq!(video(link), Some((site, want.into())), "{link}");
@@ -263,6 +288,22 @@ mod tests {
         assert_eq!(read("reddit", "{}"), None);
         let long = format!(r#"{{"title":"{}"}}"#, "x".repeat(5000));
         assert_eq!(read("x", &long).unwrap().title.unwrap().len(), 200);
+    }
+
+    #[test]
+    fn tells_videos_from_posts_and_other_pages() {
+        for (link, want) in [
+            ("https://www.youtube.com/watch?v=aqz-KE-bpKQ", Leads::Video),
+            ("https://www.youtube.com/", Leads::Other),
+            ("https://x.com/jack/status/20", Leads::Post),
+            ("https://www.reddit.com/r/videos/comments/6rrwyj/a/", Leads::Post),
+            ("https://www.instagram.com/p/fA9uwTtkSN/", Leads::Post),
+            ("https://www.instagram.com/reel/Cabc_-1/", Leads::Video),
+            ("https://www.twitch.tv/someone", Leads::Other),
+        ] {
+            let url = Url::parse(link).unwrap();
+            assert_eq!(of_page(&url).unwrap().leads(&url), want, "{link}");
+        }
     }
 
     #[test]

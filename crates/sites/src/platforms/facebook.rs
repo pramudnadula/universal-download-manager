@@ -19,6 +19,9 @@ impl Site for Facebook {
     fn message(&self) -> &'static str {
         "Facebook gives video files to other apps only for accounts you manage, and this app cannot connect to it yet."
     }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("Videos of accounts you manage, through Meta.")
+    }
     fn video(&self, url: &Url) -> Option<String> {
         let p = path(url);
         if under(url, &["fb.watch"]) {

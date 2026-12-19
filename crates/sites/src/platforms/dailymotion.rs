@@ -19,6 +19,9 @@ impl Site for Dailymotion {
     fn message(&self) -> &'static str {
         "Dailymotion offers video files only to its partners, for their own videos, so the app cannot save this one."
     }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("Partners can download their own videos.")
+    }
     fn video(&self, url: &Url) -> Option<String> {
         let id = match path(url)[..] {
             ["video", id] | ["embed", "video", id] => id.into(),

@@ -22,6 +22,9 @@ impl Site for Vimeo {
     fn official(&self) -> Option<Official> {
         Some(Official { label: "Open your Vimeo videos", url: "https://vimeo.com/manage/videos" })
     }
+    fn official_way(&self) -> Option<&'static str> {
+        Some("The Download button on the video's page, if its owner allows it.")
+    }
     fn video(&self, url: &Url) -> Option<String> {
         let p = path(url);
         let at = p.iter().position(|s| digits(s).is_some())?;
