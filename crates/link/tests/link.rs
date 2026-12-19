@@ -109,8 +109,49 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     assert_eq!(b.ask(json!({"v":1,"requestId":"7","type":"status","id":r["id"]})).await["type"], "status");
     let other = udm_core::DownloadId::new();
     assert_eq!(b.ask(json!({"v":1,"requestId":"8","type":"status","id":other})).await["code"], "bad_request");
-    assert_eq!(b.ask(json!({"v":2,"requestId":"9","type":"hello"})).await["code"], "version_mismatch");
+    assert_eq!(b.ask(json!({"v":3,"requestId":"9","type":"hello"})).await["code"], "version_mismatch");
     assert_eq!(b.ask(json!({"v":1,"requestId":"10","type":"delete_everything"})).await["code"], "bad_request");
+
+    // Version 2. An older extension keeps getting version 1 answers.
+    let two = |id: &str, mut m: Value| {
+        m["v"] = json!(2);
+        m["requestId"] = json!(id);
+        m
+    };
+    let clip = json!({"url":"https://example.invalid/film/a.m3u8?Expires=1&Signature=x","kind":"hls","title":"My: film","pageOrigin":"https://example.invalid/private"});
+    let film = |pick: Value| json!({"type":"propose","candidate":clip,"pick":pick});
+    let r = b.ask(two("20", film(json!({"video":"v0-720-9"})))).await;
+    assert_eq!((&r["v"], &r["type"]), (&json!(2), &json!("accepted")));
+    let id: udm_core::DownloadId = r["id"].as_str().unwrap().parse().unwrap();
+    let saved = s.store().get(id).unwrap().unwrap();
+    assert_eq!((saved.name.as_str(), saved.page_origin.as_deref()), ("My_ film.mp4", Some("https://example.invalid")));
+    let mut again = film(json!({"video":"v0-720-9"}));
+    again["candidate"]["url"] = json!("https://example.invalid/film/a.m3u8?Expires=2&Signature=y");
+    let r = b.ask(two("21", again.clone())).await;
+    assert_eq!((&r["type"], &r["id"], &r["finished"]), (&json!("duplicate"), &json!(id), &json!(false)));
+    again["again"] = json!(true);
+    assert_eq!(b.ask(two("22", again)).await["type"], "accepted", "the user may want it twice");
+    assert_eq!(b.ask(two("23", film(json!({"video":"v1-360-3"})))).await["type"], "accepted", "another quality");
+    for bad in [json!({"video":"x".repeat(101)}), json!({"path":"/etc/passwd"}), json!("best")] {
+        assert_eq!(b.ask(two("24", film(bad))).await["code"], "bad_request");
+    }
+    let renew = |id: &str, url: &str| json!({"type":"renew","id":id,"url":url});
+    let text = id.to_string();
+    for (n, url, used) in [
+        ("25", "https://example.invalid/film/b.m3u8?Expires=3", false),
+        ("26", "http://127.0.0.1/film/a.m3u8", false),
+        ("27", "https://example.invalid/film/a.m3u8?Expires=3&Signature=z", true),
+    ] {
+        assert_eq!(b.ask(two(n, renew(&text, url))).await["used"], used, "{url}");
+    }
+    let mut own = link_to("https://example.com/own.zip");
+    own.kind = udm_core::DownloadKind::File;
+    let Ok(udm_service::Added::Accepted { id: own }) = s.add(own, Default::default()) else { panic!() };
+    let r = b.ask(two("28", renew(&own.to_string(), "https://example.com/own.zip?Expires=1"))).await;
+    assert_eq!(r["used"], false, "downloads that the user added in the app are not the extension's");
+    let options = |url: &str| json!({"type":"options","candidate":{"url":url,"kind":"hls"}});
+    assert_eq!(b.ask(two("29", options("http://127.0.0.1:9/a.m3u8"))).await["verdict"]["reason"], "private_address");
+    assert_eq!(b.ask(two("30", options("https://example.invalid/a.m3u8"))).await["code"], "unreachable");
 
     s.store().revoke_client("chromium", ID).unwrap();
     assert_eq!(b.ask(propose("11", "https://example.com/b.zip")).await["code"], "not_approved");
@@ -193,4 +234,8 @@ fn brave_on_a_mac_uses_the_folder_it_really_reads() {
     assert!(Browser::Chrome.is_connected(&place, &host));
     register::disconnect(Browser::Chrome, &place).unwrap();
     assert!(!Browser::Brave.is_connected(&place, &host));
+}
+
+fn link_to(url: &str) -> udm_core::policy::Candidate {
+    serde_json::from_value(json!({"url":url,"kind":"file"})).unwrap()
 }

@@ -2,6 +2,7 @@ import { browser } from "wxt/browser";
 import { isOn, SITES } from "./button";
 import { classify, type Item } from "./media";
 import { siteOf } from "./protocol";
+import { offerNewer } from "./sent";
 
 /** A media resource and the document that loaded it. */
 interface Entry extends Item { frameId: number; documentId?: string }
@@ -84,6 +85,7 @@ async function note(d: Response) {
   list.set(url, { ...item, frameId: d.frameId, documentId: (d as { documentId?: string }).documentId });
   if (list.size > MOST) list.delete(list.keys().next().value!);
   save(d.tabId);
+  if (item.role !== "piece" && item.role !== "blocked") void offerNewer(url);
   const news: News = { type: "media", items: [item] };
   // Pages without our script do not answer. They ask for the list when it starts.
   await browser.tabs.sendMessage(d.tabId, news, { frameId: d.frameId }).catch(() => {});

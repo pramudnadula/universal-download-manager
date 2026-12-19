@@ -6,7 +6,9 @@
 pub mod boxes;
 pub mod dash;
 pub mod hls;
+pub mod vtt;
 
+use serde::{Deserialize, Serialize};
 use udm_core::policy::{Protection, Reason};
 use url::Url;
 
@@ -34,6 +36,75 @@ pub struct Track {
     pub init: Option<Segment>,
     pub segments: Vec<Segment>,
     pub container: Container,
+    /// How long it plays, if the description says so.
+    pub millis: Option<u64>,
+}
+impl Track {
+    /// The exact size, when every segment names its bytes.
+    pub fn bytes(&self) -> Option<u64> {
+        self.init.iter().chain(&self.segments).map(|s| s.range.map(|r| r.1)).sum()
+    }
+}
+
+/// One thing a stream offers: a video quality, a sound track or subtitles.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Entry {
+    /// Names this entry when the same description is read again.
+    pub id: String,
+    pub width: u64,
+    /// Zero when unknown.
+    pub height: u64,
+    pub fps: Option<f64>,
+    /// Bits per second, of everything that plays together. Zero when unknown.
+    pub bandwidth: u64,
+    pub codecs: String,
+    pub language: Option<String>,
+    pub name: Option<String>,
+    /// For HLS, the playlist to read. DASH describes everything in one document.
+    pub url: Option<Url>,
+    pub container: Option<Container>,
+    /// The sound track that belongs to this video, if it is separate.
+    pub sound: Option<String>,
+}
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Menu {
+    pub videos: Vec<Entry>,
+    pub sounds: Vec<Entry>,
+    pub subtitles: Vec<Entry>,
+    pub millis: Option<u64>,
+}
+
+/// What the user picked. `video` without a match falls back to `max_height`.
+/// A sound track without a video means: only the sound.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct Pick {
+    pub max_height: Option<u64>,
+    pub video: Option<String>,
+    pub sound: Option<String>,
+    pub subtitle: Option<String>,
+}
+impl Pick {
+    pub fn sound_only(&self) -> bool {
+        self.video.is_none() && self.sound.is_some()
+    }
+    pub fn up_to(max_height: Option<u64>) -> Self {
+        Self { max_height, ..Self::default() }
+    }
+}
+
+/// The best entry within the limit, or else the smallest one.
+pub(crate) fn best<'a>(all: &'a [Entry], pick: &Pick) -> Option<&'a Entry> {
+    let exact = all.iter().find(|e| Some(&e.id) == pick.video.as_ref());
+    let fits = |e: &&Entry| pick.max_height.is_none_or(|max| e.height <= max);
+    let rank = |e: &&Entry| (e.height, e.bandwidth);
+    exact.or_else(|| all.iter().filter(fits).max_by_key(rank)).or_else(|| all.iter().min_by_key(rank))
+}
+
+pub(crate) fn only_sound(codecs: &str) -> bool {
+    let known = ["mp4a", "ac-3", "ec-3", "opus", "flac", "mp3", "vorbis"];
+    !codecs.trim().is_empty()
+        && codecs.split(',').all(|c| known.iter().any(|k| c.trim().to_ascii_lowercase().starts_with(k)))
 }
 
 /// `audio` is set when sound is delivered separately and must be merged.
@@ -41,6 +112,8 @@ pub struct Track {
 pub struct Plan {
     pub main: Track,
     pub audio: Option<Track>,
+    /// WebVTT text, in one or more pieces.
+    pub subtitle: Option<Track>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

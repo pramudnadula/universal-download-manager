@@ -1,4 +1,4 @@
-import type { Download, Progress } from "./api";
+import type { Choice, Download, Progress } from "./api";
 
 export function bytes(n: number): string {
   if (n < 1000) return `${n} B`;
@@ -71,6 +71,16 @@ export const minuteOf = (clock: string) => {
 export function length(seconds: number): string {
   const two = (n: number) => String(n).padStart(2, "0"), h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
   return h ? `${h}:${two(m)}:${two(seconds % 60)}` : `${m}:${two(seconds % 60)}`;
+}
+export function trackText(c: Choice): string {
+  let language = c.language;
+  try { language = c.language && (new Intl.DisplayNames(undefined, { type: "language" }).of(c.language) ?? c.language); } catch { /* Not a real code. */ }
+  return c.name || language || "";
+}
+/** Only what is known, such as "1080p50 · MP4 · H.264 · about 45 MB". */
+export function optionText(c: Choice, sound = false): string {
+  const main = sound ? "Sound only" : c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Video";
+  return [main, sound && trackText(c), c.format.toUpperCase(), c.codec, c.size && `${c.exact ? "" : "about "}${bytes(c.size)}`].filter(Boolean).join(" · ");
 }
 /** Streams may offer several qualities. */
 export const isStream = (url: string) => URL.canParse(url) && /\.(m3u8|mpd)$/i.test(new URL(url).pathname);

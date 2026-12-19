@@ -4,10 +4,12 @@
 pub mod assistant;
 pub mod categories;
 mod media;
+pub mod options;
 pub mod schedule;
 pub mod site_rules;
 mod sites;
 
+pub use options::{Choice, Found, Options};
 use serde::{Deserialize, Serialize};
 pub use sites::SiteInfo;
 use std::{
@@ -26,6 +28,7 @@ use udm_core::{
     policy::{self, Candidate, PolicyContext, Verdict},
 };
 use udm_engine::{EngineError, HttpEngine, Limiter, Meta, Observer, Request, Saved, Tuning};
+pub use udm_media::Pick;
 pub use udm_store::{CategoryRule, Destination, LibraryItem, Schedule, Store, StoreError};
 use udm_store::{Download, NewDownload, now_ms};
 
@@ -73,6 +76,10 @@ pub struct AddOptions {
     pub schedule_id: Option<i64>,
     /// Highest video height for this download. `None` uses the setting.
     pub max_height: Option<u64>,
+    /// What the user picked from the list of options.
+    pub pick: Option<Pick>,
+    /// Add it even if the same media is already on the list.
+    pub allow_duplicate: bool,
     /// The website itself started this download in the browser, for example
     /// with its own Download button.
     #[serde(skip)]
@@ -85,8 +92,18 @@ pub struct AddOptions {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Added {
-    Accepted { id: DownloadId },
-    NotAllowed { verdict: Verdict },
+    Accepted {
+        id: DownloadId,
+    },
+    NotAllowed {
+        verdict: Verdict,
+    },
+    /// The same media, with the same choice, is already there.
+    Duplicate {
+        id: DownloadId,
+        name: String,
+        finished: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -281,9 +298,30 @@ impl Service {
             c.kind = kind_of(&better);
             c.url = better;
         }
+        let pick = Pick {
+            max_height: o.pick.as_ref().and_then(|p| p.max_height).or(o.max_height),
+            ..o.pick.unwrap_or_default()
+        };
         let verdict = match policy::approve(id, &c, &context(&c)) {
             Ok(job) => {
-                let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name);
+                if !o.allow_duplicate
+                    && let Some((d, finished)) = self.duplicate_of(&c, &pick)?
+                {
+                    // It stopped because its link was too old. This one is new.
+                    if d.url != job.url().as_str() && failed_by_link(&d) {
+                        self.store().set_url(d.id, job.url().as_str(), o.private_address_confirmed)?;
+                        self.resume(d.id)?;
+                        return Ok(Added::Accepted { id: d.id });
+                    }
+                    return Ok(Added::Duplicate { id: d.id, name: d.name, finished });
+                }
+                let title = c.title.as_deref().and_then(names::from_title);
+                let titled = title.as_ref().map(|t| {
+                    let (_, ext) = job.url().path().rsplit_once('.').unwrap_or_default();
+                    let known = categories::media_kind(&format!("a.{ext}")) != "other";
+                    if known { format!("{t}.{}", ext.to_ascii_lowercase()) } else { t.clone() }
+                });
+                let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name).or(titled);
                 let mut name = guess.unwrap_or_else(|| {
                     names::safe_file_name(job.url().path_segments().and_then(|mut s| s.next_back()).unwrap_or_default())
                 });
@@ -314,8 +352,14 @@ impl Service {
                 if o.name.is_some() {
                     store.set_setting(&format!("name.{id}"), &true)?;
                 }
-                if let Some(h) = o.max_height {
+                if let Some(h) = pick.max_height {
                     store.set_setting(&format!("height.{id}"), &h)?;
+                }
+                if pick != Pick::up_to(pick.max_height) {
+                    store.set_setting(&format!("pick.{id}"), &pick)?;
+                }
+                if let Some(t) = title.filter(|_| o.name.is_none()) {
+                    store.set_setting(&format!("title.{id}"), &t)?;
                 }
                 if o.schedule_id.is_some() {
                     store.set_download_schedule(id, o.schedule_id)?;
@@ -330,6 +374,53 @@ impl Service {
         };
         self.store().log_verdict(None, &origin, &verdict)?;
         Ok(Added::NotAllowed { verdict })
+    }
+
+    fn duplicate_of(&self, c: &Candidate, pick: &Pick) -> Result<Option<(Download, bool)>> {
+        let key = policy::media_key(&c.url);
+        let store = self.store();
+        for d in store.list()? {
+            if d.state == DownloadState::Cancelled || d.kind != c.kind || policy::media_key(&d.url) != key {
+                continue;
+            }
+            let height = store.setting(&format!("height.{}", d.id))?;
+            let old = store.setting::<Pick>(&format!("pick.{}", d.id))?.unwrap_or(Pick::up_to(height));
+            let finished = d.state == DownloadState::Completed;
+            // A file that was moved or deleted may be downloaded again.
+            if old == *pick && (!finished || d.folder.join(&d.relative_path).exists()) {
+                return Ok(Some((d, finished)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Takes a newer link to the same media from the browser that added the
+    /// download. A download that failed because of its old link continues.
+    pub fn renew_link(&self, id: DownloadId, url: &str, asked_by: &str) -> Result<bool> {
+        use DownloadState::*;
+        let (d, key) = {
+            let store = self.store();
+            (store.get(id)?.ok_or(ServiceError::NotFound)?, store.request_key(id)?)
+        };
+        let own = key.is_some_and(|k| k.starts_with(asked_by));
+        let same = d.url != url && policy::media_key(&d.url) == policy::media_key(url);
+        if !own || !same || matches!(d.state, Completed | Cancelled) {
+            return Ok(false);
+        }
+        let c = Candidate {
+            url: url.into(),
+            kind: d.kind,
+            page_origin: d.page_origin.clone(),
+            suggested_name: None,
+            title: None,
+            encrypted_media_seen: false,
+        };
+        let Ok(job) = policy::approve(id, &c, &self.context_for(&c, d.private_ok)) else { return Ok(false) };
+        self.store().set_url(id, job.url().as_str(), d.private_ok)?;
+        if failed_by_link(&d) {
+            self.resume(id)?;
+        }
+        Ok(true)
     }
 
     /// Reads which qualities a stream offers. Nothing is added or saved.
@@ -348,10 +439,7 @@ impl Service {
         match tokio::time::timeout(Duration::from_secs(15), self.heights(&job)).await {
             Err(_) => Err(EngineError::Incomplete.into()),
             Ok(Ok(heights)) => Ok(Qualities::Found { heights }),
-            Ok(Err(ServiceError::Refused(r))) => {
-                let verdict = r.protection.map_or_else(|| Verdict::refused(r.reason), Verdict::drm);
-                Ok(Qualities::NotAllowed { verdict })
-            }
+            Ok(Err(ServiceError::Refused(r))) => Ok(Qualities::NotAllowed { verdict: options::verdict(r) }),
             Ok(Err(e)) => Err(e),
         }
     }
@@ -433,6 +521,7 @@ impl Service {
             kind: d.kind,
             page_origin: None,
             suggested_name: None,
+            title: None,
             encrypted_media_seen: false,
         };
         match policy::approve(id, &c, &self.context_for(&c, private_confirmed)) {
@@ -522,6 +611,7 @@ impl Service {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(EngineError::from(e).into()),
                 _ => {}
             }
+            let _ = std::fs::remove_file(media::subtitle_file(&d));
             match std::fs::remove_dir_all(media::folder(&d)) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(EngineError::from(e).into()),
                 _ => {}
@@ -602,6 +692,8 @@ impl Service {
         );
         self.changed(id);
         let me = self.clone();
+        let link = move |me: &Self| me.store().get(id).ok().flatten();
+        let before = link(&me).map(|d| d.url);
         tokio::spawn(async move {
             let result = me.download(id, stop, counter).await;
             let saved = {
@@ -620,6 +712,10 @@ impl Service {
             }
             me.0.running.lock().unwrap().remove(&id);
             done.cancel();
+            // The browser may have given a newer link while the old one was used.
+            if link(&me).is_some_and(|d| failed_by_link(&d) && Some(&d.url) != before.as_ref()) {
+                let _ = me.resume(id);
+            }
             me.changed(id);
             me.0.wake.notify_one();
         });
@@ -634,8 +730,9 @@ impl Service {
         let c = Candidate {
             url: d.url.clone(),
             kind: d.kind,
-            page_origin: None,
+            page_origin: d.page_origin.clone(),
             suggested_name: None,
+            title: None,
             encrypted_media_seen: false,
         };
         // The website was asked when the download was added.
@@ -675,6 +772,11 @@ impl Service {
 
     fn complete(&self, d: &Download, part_file: &Path) -> Result<()> {
         let path = udm_engine::finish(part_file, &d.folder, &d.relative_path)?;
+        let subtitle = media::subtitle_file(d);
+        if subtitle.exists() {
+            let name = path.with_extension("vtt").file_name().unwrap_or_default().to_string_lossy().into_owned();
+            udm_engine::finish(&subtitle, &d.folder, &name)?;
+        }
         let size = std::fs::metadata(&path).map_err(EngineError::from)?.len();
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let store = self.store();
@@ -741,7 +843,13 @@ impl Observer for Recorder {
             let mut store = self.service.store();
             let chosen: Option<bool> = store.setting(&format!("name.{}", self.id)).map_err(|e| e.to_string())?;
             if chosen.is_none() {
-                store.set_name(self.id, &m.file_name).map_err(|e| e.to_string())?;
+                let title: Option<String> = store.setting(&format!("title.{}", self.id)).map_err(|e| e.to_string())?;
+                // Only media takes the page's title. A document keeps its own name.
+                let name = match (title, options::media_ending(m)) {
+                    (Some(t), Some(ext)) => format!("{t}.{ext}"),
+                    _ => m.file_name.clone(),
+                };
+                store.set_name(self.id, &name).map_err(|e| e.to_string())?;
             }
             store.save_plan(self.id, m.total, m.ranges, m.validator.as_ref(), parts).map_err(|e| e.to_string())?;
         }
@@ -776,6 +884,12 @@ fn view(store: &Store, d: Download) -> Result<View> {
         finished_at: d.finished_at,
         revision: d.revision,
     })
+}
+
+/// These answers usually mean that a link is too old.
+fn failed_by_link(d: &Download) -> bool {
+    let codes = ["forbidden", "expired_link", "login_or_paywall"];
+    d.state == DownloadState::Failed && d.error_code.as_ref().is_some_and(|e| codes.contains(&e.as_str()))
 }
 
 fn part_file(d: &Download) -> PathBuf {

@@ -1,5 +1,5 @@
 import { browser } from "wxt/browser";
-import { PageMedia, shared, type View } from "../lib/engine";
+import { PageMedia, shared, titleOf, type View } from "../lib/engine";
 import { showLinks, type Actions } from "../lib/list";
 import type { Item } from "../lib/media";
 import type { Reply } from "../lib/protocol";
@@ -12,19 +12,20 @@ const STYLE = `
   .bar { display: flex; }
   button { all: unset; box-sizing: border-box; cursor: pointer; padding: 6px 10px; border-radius: 7px; font-weight: 600; }
   button:hover { background: #fff2; } button:focus-visible { outline: 2px solid #5eead4; } button:disabled { opacity: .5; cursor: default; }
-  .menu { padding: 10px; width: 260px; max-height: 260px; overflow: auto; display: grid; gap: 8px; }
+  .menu { padding: 10px; width: 300px; max-height: 300px; overflow: auto; display: grid; gap: 8px; }
   [hidden] { display: none !important; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } p { margin: 0; } p:empty { display: none; }
   li { display: grid; gap: 4px; } li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .choices { display: flex; flex-wrap: wrap; gap: 6px; } .choices button { background: #0f766e; } .choices button:hover { background: #115e59; }
+  label { display: grid; gap: 2px; width: 100%; } select { font: inherit; color: inherit; background: #27272a; border: 1px solid #fff3; border-radius: 6px; padding: 4px; max-width: 100%; }
 `;
 
 const send = async (ask: object): Promise<Reply> => {
   try { return await browser.runtime.sendMessage(ask); } catch { return { type: "error", code: "reload_page" }; }
 };
 const act: Actions = {
-  inspect: ({ url }) => send({ type: "inspect", url }),
-  add: ({ url }, height) => send({ type: "add", url, ...(height && { height }) }),
+  options: ({ url, title }) => send({ type: "options", url, title }),
+  add: ({ url, title }, pick, again) => send({ type: "add", url, title, pick, again }),
 };
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "", text = "") =>
   Object.assign(document.createElement(tag), { className, textContent: text });
@@ -63,7 +64,8 @@ class Button {
     close.addEventListener("click", hide);
   }
   private expand(yes: boolean) { this.menu.hidden = !yes; this.open.setAttribute("aria-expanded", String(yes)); }
-  offer(view: View) {
+  offer({ offers, sure }: View, title: string | undefined) {
+    const view = { sure, offers: offers.map((o) => ({ ...o, title })) };
     const now = JSON.stringify(view.offers.map((o) => o.url));
     this.view = view;
     if (now !== this.shown) { this.shown = now; this.expand(false); }
@@ -101,7 +103,7 @@ export default defineUnlistedScript(() => {
     for (const { e, r, view } of keep) {
       let b = buttons.get(e);
       if (!b) { buttons.set(e, b = new Button(stop)); size.observe(e); }
-      b.offer(view); b.place(r);
+      b.offer(view, titleOf(e)); b.place(r);
     }
   }
   const redraw = () => {

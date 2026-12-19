@@ -31,6 +31,11 @@ function sourceOf(p: HTMLMediaElement): string {
   if (p.srcObject) return p.srcObject instanceof MediaStream ? "" : "script:object";
   return p.currentSrc;
 }
+/** The video's own title, if the page gives it one. Otherwise the page's title is used. */
+export function titleOf(p: HTMLMediaElement): string | undefined {
+  const texts = [p.title, p.getAttribute("aria-label"), p.closest("figure")?.querySelector("figcaption")?.textContent];
+  return texts.map((t) => t?.replace(/\s+/g, " ").trim()).find((t) => t && t.length > 2 && t.length < 200 && !/^(html5 )?(video|audio|media)?\s*(player)?$/i.test(t));
+}
 const byScript = (source: string) => source.startsWith("blob:") || source.startsWith("script:");
 
 /** Keeps track of the players and the media of one document. It only reads. */
@@ -254,7 +259,7 @@ export class PageMedia {
 
   summary(): Summary {
     const all = [...this.players], offers = new Map<string, Offer>();
-    for (const [, p] of all) for (const o of p.view.offers) offers.set(keyOf(o.url), o);
+    for (const [e, p] of all) for (const o of p.view.offers) offers.set(keyOf(o.url), { ...o, title: titleOf(e) });
     const encrypted = all.some(([, p]) => p.encrypted);
     // Sound may play without a visible player.
     if (!offers.size && !encrypted) for (const f of this.found.values()) {

@@ -113,20 +113,56 @@ async function detection(b) {
   }));
 }
 
-const links = (b) => b.messages().filter((x) => x.m.type === "propose" || x.m.type === "inspect");
+const links = (b) => b.messages().filter((x) => ["propose", "options", "renew"].includes(x.m.type));
 async function button(b) {
-  await test("button sends the chosen quality to the app", async () => {
+  await test("button sends the chosen option and the title to the app", async () => {
     const page = await b.open("https://site.test/hls-no-ending"), before = links(b).length;
     await until(async () => (await texts(page)).length);
     expect("nothing is sent before a click", links(b).length, before);
     await press(page, "Download");
     await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
     await press(page, "Download", 1);
-    if (!await until(async () => (await texts(page)).some((t) => t.text === "180p"))) throw new Error(`no qualities: ${JSON.stringify((await texts(page)).map((t) => t.text))}`);
-    await press(page, "180p");
+    const low = "180p \u00b7 MP4 \u00b7 H.264 \u00b7 800 kB";
+    if (!await until(async () => (await texts(page)).some((t) => t.text === low))) throw new Error(`no options: ${JSON.stringify((await texts(page)).map((t) => t.text))}`);
+    const shown = (await texts(page)).map((t) => t.text);
+    for (const t of ["360p \u00b7 MP4 \u00b7 H.264 \u00b7 about 2.0 MB", "Sound only \u00b7 French \u00b7 M4A"]) if (!shown.includes(t)) throw new Error(`${t} is missing: ${JSON.stringify(shown)}`);
+    await press(page, low);
     await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
     const { m } = links(b).at(-1);
-    expect("message", [m.type, m.candidate.url, m.candidate.kind, m.candidate.pageOrigin, m.maxHeight], ["propose", "https://site.test/play?id=a", "hls", "https://site.test", 180]);
+    expect("message", [m.type, m.candidate.url, m.candidate.kind, m.candidate.pageOrigin, m.candidate.title, m.pick], ["propose", "https://site.test/play?id=a", "hls", "https://site.test", "A film", { video: "v1", sound: "s-en" }]);
+    // The same choice again is a question, not a second download.
+    await press(page, "Sound only \u00b7 French \u00b7 M4A");
+    await until(() => links(b).at(-1).m.pick?.sound === "s-fr");
+    expect("only the sound", links(b).at(-1).m.pick, { sound: "s-fr" });
+    await page.close();
+  });
+  await test("a duplicate is added only after a second yes", async () => {
+    const page = await b.open("https://site.test/titled");
+    await until(async () => (await texts(page)).length);
+    const send = async () => { await press(page, "Download", 1); await until(() => links(b).at(-1).m.candidate.url.endsWith("/v.mp4")); };
+    await press(page, "Download"); await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
+    await send(); await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
+    expect("the video's own title", links(b).at(-1).m.candidate.title, "Summer by the sea");
+    await press(page, "Download"); await press(page, "Download"); await sleep(200);
+    await press(page, "Download", 1);
+    if (!await until(async () => (await texts(page)).some((t) => t.text === "Download again"))) throw new Error(JSON.stringify((await texts(page)).map((t) => t.text)));
+    expect("the second message", links(b).at(-1).r.type !== "accepted" && !links(b).at(-1).m.again, true);
+    await press(page, "Download again");
+    await until(() => links(b).at(-1).m.again === true);
+    expect("the user's yes", links(b).at(-1).m.again, true);
+    await page.close();
+  });
+  await test("a newer link to a sent video goes to the app by itself", async () => {
+    const page = await b.open("https://site.test/renewed-later");
+    await until(async () => (await texts(page)).length);
+    await press(page, "Download"); await until(async () => (await texts(page)).filter((t) => t.text === "Download").length === 2);
+    await press(page, "Download", 1); await until(async () => (await texts(page)).some((t) => t.text.startsWith("360p")));
+    await press(page, (await texts(page)).find((t) => t.text.startsWith("360p")).text);
+    await until(async () => (await texts(page)).some((t) => t.text === "Added to the app."));
+    await page.run(`fetch("/b/master.m3u8?Expires=4000000600&Signature=2"); fetch("/a/master.m3u8?Expires=4000000600&Signature=2")`);
+    const renewed = () => links(b).filter((x) => x.m.type === "renew").map((x) => x.m.url);
+    await until(() => renewed().length, 5000); await sleep(500);
+    expect("only the link of that video", renewed(), ["https://site.test/a/master.m3u8?Expires=4000000600&Signature=2"]);
     await page.close();
   });
   await test("a page cannot press the button", async () => {

@@ -1,8 +1,9 @@
 import { browser } from "wxt/browser";
-import { inspect, propose } from "../lib/app";
+import { options, propose, takeOver as hand } from "../lib/app";
 import { sync } from "../lib/button";
 import { scan } from "../lib/page";
 import { forget, forgetAll, known, ofDocument, watchResponses } from "../lib/register";
+import { remember } from "../lib/sent";
 import { candidate, describe, isWebLink, kindFor, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
@@ -20,7 +21,7 @@ async function takeOver(d: Browser.downloads.DownloadItem) {
   // Pause first, so the file cannot finish in the browser and arrive twice.
   try { await browser.downloads.pause(d.id); } catch { return; }
   const url = d.finalUrl || d.url;
-  const r = await propose(candidate(url, d.referrer, false), d.totalBytes > 0 ? { totalBytes: d.totalBytes } : {});
+  const r = await hand(candidate(url, d.referrer, false), d.totalBytes > 0 ? d.totalBytes : undefined);
   if (r.type === "accepted") {
     await browser.downloads.cancel(d.id);
     await browser.downloads.erase({ id: d.id });
@@ -54,7 +55,11 @@ export default defineBackground(() => {
     if (tab?.id !== undefined) {
       try { encrypted = (await scan(tab.id)).encrypted; } catch { /* Some browser pages cannot be read. */ }
     }
-    await report(await propose(candidate(url, info.pageUrl, encrypted)));
+    // A link may lead to anything, so only a video or sound takes the page's title.
+    const media = info.mediaType === "video" || info.mediaType === "audio";
+    const r = await propose(candidate(url, info.pageUrl, encrypted, undefined, media ? tab?.title : undefined));
+    if (r.type === "accepted") await remember(r.id, url);
+    await report(r);
   });
   // The download button inside pages cannot reach the app by itself.
   browser.runtime.onMessage.addListener((raw: unknown, sender, respond: (r: unknown) => void) => {
@@ -65,8 +70,11 @@ export default defineBackground(() => {
       if (ask.type === "known") return ofDocument(id, sender.frameId ?? 0, (sender as { documentId?: string }).documentId, ask.start);
       const kind = kindFor(ask.url, await known(id, ask.url));
       if (!kind) return { type: "error", code: "reload_page" } satisfies Reply;
-      const c = candidate(ask.url, tab!.url, false, kind);
-      return ask.type === "inspect" ? inspect(c) : propose(c, undefined, ask.height);
+      const c = candidate(ask.url, tab!.url, false, kind, ask.title ?? tab!.title);
+      if (ask.type === "options") return options(c);
+      const r = await propose(c, ask.pick, ask.again);
+      if (r.type === "accepted") await remember(r.id, ask.url);
+      return r;
     };
     void answer().then(respond, () => respond({ type: "error", code: "failed" }));
     return true;

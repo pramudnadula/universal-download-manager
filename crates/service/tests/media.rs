@@ -28,6 +28,7 @@ fn add(s: &Service, url: &str) -> DownloadId {
         kind: DownloadKind::File,
         page_origin: None,
         suggested_name: None,
+        title: None,
         encrypted_media_seen: false,
     };
     match s.add(c, AddOptions { private_address_confirmed: true, ..Default::default() }).unwrap() {
@@ -161,6 +162,7 @@ async fn the_chosen_quality_is_listed_and_downloaded() {
         kind: DownloadKind::File,
         page_origin: None,
         suggested_name: None,
+        title: None,
         encrypted_media_seen: false,
     };
     let Qualities::Found { heights } = s.qualities(candidate("/v/all.m3u8"), true).await.unwrap() else { panic!() };

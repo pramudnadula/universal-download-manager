@@ -1,7 +1,7 @@
 use crate::{EngineError, error::Blocked};
 use percent_encoding::percent_decode_str;
 use reqwest::{
-    Client, Response, StatusCode,
+    Client, RequestBuilder, Response, StatusCode,
     dns::{Addrs, Name, Resolve, Resolving},
     header::{self, HeaderMap},
     redirect::Policy,
@@ -67,6 +67,13 @@ pub(crate) fn client(allow_private: bool) -> Result<Client, reqwest::Error> {
     if allow_private { builder } else { builder.dns_resolver(Arc::new(PublicOnly)) }.build()
 }
 
+pub(crate) fn with_referer(r: RequestBuilder, page: Option<&str>) -> RequestBuilder {
+    match page {
+        Some(p) => r.header(header::REFERER, p),
+        None => r,
+    }
+}
+
 pub(crate) fn check_status(r: &Response) -> Result<(), EngineError> {
     let s = r.status();
     match s {
@@ -116,13 +123,8 @@ pub(crate) fn validator(h: &HeaderMap) -> Option<Validator> {
 
 /// Asks for one byte. If the server ignores ranges, its full answer is returned
 /// too, so a link that works only once is not wasted.
-pub(crate) async fn probe(c: &Client, url: &Url) -> Result<(Meta, Option<Response>), EngineError> {
-    let r = c
-        .get(url.clone())
-        .header(header::RANGE, "bytes=0-0")
-        .header(header::ACCEPT_ENCODING, "identity")
-        .send()
-        .await?;
+pub(crate) async fn probe(ask: RequestBuilder, url: &Url) -> Result<(Meta, Option<Response>), EngineError> {
+    let r = ask.header(header::RANGE, "bytes=0-0").header(header::ACCEPT_ENCODING, "identity").send().await?;
     let empty = r.status() == StatusCode::RANGE_NOT_SATISFIABLE
         && text(r.headers(), header::CONTENT_RANGE) == Some("bytes */0");
     if !empty {

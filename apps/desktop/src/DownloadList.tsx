@@ -90,7 +90,7 @@ function NewLink({ d, run, close }: { d: Download; run: Run; close: () => void }
   const [verdict, setVerdict] = useState<Verdict | null>(null);
   useEffect(() => dialog.current?.showModal(), []);
   const save = (confirmed: boolean) => run(api.replaceLink(d.id, url, confirmed).then((r) => {
-    if (r.result === "accepted") close(); else setVerdict(r.verdict);
+    if (r.result === "not_allowed") setVerdict(r.verdict); else close();
   }));
   return (
     <dialog ref={dialog} onClose={close} aria-labelledby="new-link">

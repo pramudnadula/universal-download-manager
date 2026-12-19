@@ -66,10 +66,11 @@ impl Service {
             kind: DownloadKind::File,
             page_origin: None,
             suggested_name: None,
+            title: None,
             encrypted_media_seen: false,
         };
         let job = policy::approve(DownloadId::new(), &c, &self.context(false)).ok()?;
-        let read = tokio::time::timeout(Duration::from_secs(8), self.0.engine.peek(&job, max)).await;
+        let read = tokio::time::timeout(Duration::from_secs(8), self.0.engine.peek(&job, job.url(), max)).await;
         read.ok()?.ok().map(|(_, body)| body)
     }
 }

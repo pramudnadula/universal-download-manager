@@ -1,7 +1,7 @@
 //! The app's side of the connection.
 
 use crate::{
-    protocol::{Client, ErrorCode, Reply, ReplyBody, Request, RequestBody, VERSION},
+    protocol::{Client, ErrorCode, Reply, ReplyBody, Request, RequestBody, VERSIONS},
     read_frame,
     transport::Listener,
     write_frame,
@@ -18,7 +18,7 @@ use tokio::{
     sync::{Semaphore, broadcast},
 };
 use udm_core::DownloadId;
-use udm_service::{AddOptions, Added, Qualities, Service};
+use udm_service::{AddOptions, Added, Options, Pick, Qualities, Service, ServiceError};
 
 const MAX_CLIENTS: usize = 16;
 /// A picture grows by a third as text, and must fit in one message.
@@ -103,14 +103,17 @@ impl Link {
     async fn answer(&self, client: &Client, body: &[u8], mine: &mut HashSet<DownloadId>) -> Reply {
         let raw: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
         let request_id: String = raw["requestId"].as_str().unwrap_or_default().chars().take(64).collect();
-        if raw["v"].as_u64().is_some_and(|v| v != u64::from(VERSION)) {
-            return Reply::error(request_id, ErrorCode::VersionMismatch);
+        // An unknown version gets an answer that both sides can read.
+        let asked = raw["v"].as_u64().unwrap_or(1);
+        let v = u32::try_from(asked).ok().filter(|v| VERSIONS.contains(v)).unwrap_or(1);
+        if asked != u64::from(v) {
+            return Reply::error(v, request_id, ErrorCode::VersionMismatch);
         }
         let Ok(req) = serde_json::from_value::<Request>(raw) else {
-            return Reply::error(request_id, ErrorCode::BadRequest);
+            return Reply::error(v, request_id, ErrorCode::BadRequest);
         };
         if request_id.is_empty() {
-            return Reply::error(request_id, ErrorCode::BadRequest);
+            return Reply::error(v, request_id, ErrorCode::BadRequest);
         }
         let approved = self.approved(client);
         let body = match req.body {
@@ -121,9 +124,19 @@ impl Link {
                 Ok(ReplyBody::Ready { approved, app_version: env!("CARGO_PKG_VERSION").into() })
             }
             _ if !approved => Err(ErrorCode::NotApproved),
-            RequestBody::Propose { candidate, take_over, max_height } => {
-                let key = format!("{}:{}:{request_id}", client.browser, client.extension_id);
-                self.propose(candidate, take_over.map(|t| t.total_bytes), max_height, key).await
+            RequestBody::Propose { pick: Some(p), .. } if !sensible(&p) => Err(ErrorCode::BadRequest),
+            RequestBody::Propose { candidate, take_over, max_height, pick, again } => {
+                let options = AddOptions {
+                    request_key: Some(format!("{}{request_id}", owner(client))),
+                    max_height,
+                    pick,
+                    // Version 1 cannot ask the user about duplicates.
+                    allow_duplicate: again || v == 1 || take_over.is_some(),
+                    // That download came from the website itself.
+                    offered_by_site: take_over.is_some(),
+                    ..Default::default()
+                };
+                self.propose(candidate, take_over.map(|t| t.total_bytes), options).await
             }
             // Local addresses are refused here too, so an extension cannot use
             // the app to look around the local network.
@@ -132,6 +145,16 @@ impl Link {
                 Ok(Qualities::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
                 Err(_) => Err(ErrorCode::Unreachable),
             },
+            RequestBody::Options { candidate } => match self.0.service.options(candidate, false).await {
+                Ok(Options::Found(options)) => Ok(ReplyBody::Options { options }),
+                Ok(Options::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
+                Err(ServiceError::FfmpegMissing) => Err(ErrorCode::FfmpegMissing),
+                Err(_) => Err(ErrorCode::Unreachable),
+            },
+            // Only for downloads that this extension added.
+            RequestBody::Renew { id, url } => {
+                Ok(ReplyBody::Renewed { used: self.0.service.renew_link(id, &url, &owner(client)).unwrap_or(false) })
+            }
             RequestBody::Describe { page_url } => {
                 let site = self.0.service.describe_site(&page_url, MAX_THUMBNAIL).await;
                 Ok(ReplyBody::Site { site: site.map(Box::new) })
@@ -154,9 +177,9 @@ impl Link {
                 if let ReplyBody::Accepted { id } = body {
                     mine.insert(id);
                 }
-                Reply { v: VERSION, request_id, body }
+                Reply { v, request_id, body }
             }
-            Err(code) => Reply::error(request_id, code),
+            Err(code) => Reply::error(v, request_id, code),
         }
     }
 
@@ -164,8 +187,7 @@ impl Link {
         &self,
         candidate: udm_core::policy::Candidate,
         take_over: Option<Option<u64>>,
-        max_height: Option<u64>,
-        key: String,
+        options: AddOptions,
     ) -> Result<ReplyBody, ErrorCode> {
         if let Some(expected) = take_over
             && !self.0.service.can_take_over(&candidate, expected).await
@@ -173,12 +195,10 @@ impl Link {
             return Err(ErrorCode::CannotTakeOver);
         }
         // Local addresses are never confirmed from the browser, only in the app.
-        // A download that the browser already started came from the site itself.
-        let offered_by_site = take_over.is_some();
-        let options = AddOptions { request_key: Some(key), max_height, offered_by_site, ..Default::default() };
         match self.0.service.add(candidate, options) {
             Ok(Added::Accepted { id }) => Ok(ReplyBody::Accepted { id }),
             Ok(Added::NotAllowed { verdict }) => Ok(ReplyBody::Verdict { verdict }),
+            Ok(Added::Duplicate { id, name, finished }) => Ok(ReplyBody::Duplicate { id, name, finished }),
             Err(_) => Err(ErrorCode::Busy),
         }
     }
@@ -190,4 +210,13 @@ impl Link {
             let _ = self.0.changed.send(());
         }
     }
+}
+
+/// Starts the key of every download that this extension added.
+fn owner(c: &Client) -> String {
+    format!("{}:{}:", c.browser, c.extension_id)
+}
+/// Ids come from our own list, so a long one is a mistake or an attack.
+fn sensible(p: &Pick) -> bool {
+    [&p.video, &p.sound, &p.subtitle].into_iter().flatten().all(|id| id.chars().count() <= 100)
 }

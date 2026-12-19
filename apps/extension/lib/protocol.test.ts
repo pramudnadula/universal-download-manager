@@ -1,10 +1,10 @@
 import { expect, test } from "vitest";
-import { candidate, describe, kindFor, length, mayTakeOver, mediaLinks, nothingFound, ownerOf, parseAsk, parseReply, reportLink, siteOf, sorry } from "./protocol";
+import { candidate, describe, kindFor, length, mayTakeOver, mediaLinks, nothingFound, optionText, ownerOf, parseAsk, parseReply, reportLink, siteOf, sorry } from "./protocol";
 
 test("only a matching, complete reply counts as accepted", () => {
   const ok = { v: 1, requestId: "a", type: "accepted", id: "x" };
   expect(parseReply(ok, "a")).toEqual({ type: "accepted", id: "x" });
-  for (const bad of [null, "accepted", { ...ok, v: 2 }, { ...ok, requestId: "b" }, { ...ok, id: 1 }, { ...ok, type: "new" }])
+  for (const bad of [null, "accepted", { ...ok, v: 3 }, { ...ok, requestId: "b" }, { ...ok, id: 1 }, { ...ok, type: "new" }])
     expect(parseReply(bad, "a")).toEqual({ type: "error", code: "bad_reply" });
 });
 test("candidates carry the site, not the page", () => {
@@ -55,11 +55,12 @@ test("reads a website's description strictly", () => {
   expect([length(65), length(3723.4)]).toEqual(["1:05", "1:02:03"]);
 });
 test("a page can only ask for media that its tab loaded", () => {
-  expect(parseAsk({ type: "add", url: "https://a.b/s.m3u8", height: 720 })).toEqual({ type: "add", url: "https://a.b/s.m3u8", height: 720 });
-  expect(parseAsk({ type: "inspect", url: "https://a.b/s.mpd", extra: 1 })).toEqual({ type: "inspect", url: "https://a.b/s.mpd" });
+  expect(parseAsk({ type: "add", url: "https://a.b/s.m3u8", title: "T", pick: { video: "v1", maxHeight: 720, other: 1 } }))
+    .toEqual({ type: "add", url: "https://a.b/s.m3u8", title: "T", pick: { video: "v1", maxHeight: 720 }, again: false });
+  expect(parseAsk({ type: "options", url: "https://a.b/s.mpd", extra: 1 })).toEqual({ type: "options", url: "https://a.b/s.mpd" });
   expect(parseAsk({ type: "known", start: 5 })).toEqual({ type: "known", start: 5 });
   for (const bad of [null, "add", { type: "add" }, { type: "hello", url: "https://a.b/s.mpd" }, { type: "known", start: "5" },
-    { type: "add", url: "file:///a.mp4" }, { type: "add", url: "https://a.b/s.m3u8", height: "720" }, { type: "add", url: "https://a.b/s.m3u8", height: -1 }])
+    { type: "add", url: "file:///a.mp4" }, ...["best", { video: 1 }, { maxHeight: -1 }, { maxHeight: "720" }, { sound: "x".repeat(101) }].map((pick) => ({ type: "add", url: "https://a.b/s.m3u8", pick }))])
     expect(parseAsk(bad)).toBeUndefined();
   expect(kindFor("https://a.b/stream?id=1", { role: "hls" })).toBe("hls");
   expect(kindFor("https://a.b/clip", { role: "file" })).toBe("file");
@@ -71,4 +72,20 @@ test("reads qualities strictly", () => {
   const ok = { v: 1, requestId: "a", type: "qualities", heights: [1080, 720] };
   expect(parseReply(ok, "a")).toEqual({ type: "qualities", heights: [1080, 720] });
   for (const heights of [undefined, "1080", [0], ["720"]]) expect(parseReply({ ...ok, heights }, "a")).toEqual({ type: "error", code: "bad_reply" });
+});
+test("titles name the file", () => {
+  expect(candidate("https://a.b/x.mp4", undefined, false, undefined, "(3)  My\n film ").title).toBe("My film");
+  expect(candidate("https://a.b/x.mp4", undefined, false, undefined, "  ")).not.toHaveProperty("title");
+});
+test("reads options strictly and shows only what is known", () => {
+  const video = { id: "v0", height: 1080, fps: 50, format: "mp4", codec: "H.264", size: 45e6, exact: false, language: null, name: null };
+  const sound = { id: "s0", height: null, fps: null, format: "m4a", codec: null, size: null, exact: false, language: "fr", name: "French" };
+  const read = (options: unknown) => parseReply({ v: 2, requestId: "a", type: "options", options }, "a");
+  const r = read({ videos: [video], sounds: [sound], subtitles: [], ffmpegMissing: false, seconds: 5 });
+  if (r.type !== "options") throw new Error(r.type);
+  expect(optionText(r.options.videos[0]!)).toBe("1080p50 \u00b7 MP4 \u00b7 H.264 \u00b7 about 45 MB");
+  expect(optionText(r.options.sounds[0]!, true)).toBe("Sound only \u00b7 French \u00b7 M4A");
+  for (const bad of [null, {}, { videos: [video], sounds: [] }, { videos: [{ ...video, id: 1 }], sounds: [], subtitles: [] }])
+    expect(read(bad)).toEqual({ type: "error", code: "bad_reply" });
+  expect(describe({ type: "duplicate", id: "1", name: "a.mp4", finished: true })).toContain("already saved");
 });

@@ -1,11 +1,12 @@
 import { browser } from "wxt/browser";
-import { describeSite, hello, inspect, propose } from "../../lib/app";
+import { describeSite, hello, options, propose } from "../../lib/app";
 import { allowed, isOn, WATCHING } from "../../lib/button";
 import { showLinks } from "../../lib/list";
 import type { Offer } from "../../lib/media";
 import { scan } from "../../lib/page";
 import { showPanel, type Panel } from "../../lib/panel";
 import { candidate, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
+import { offerNewer, remember } from "../../lib/sent";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -58,10 +59,16 @@ async function find() {
   $("note").textContent = "";
   show({ title, seconds, picture, state: "Media found", text: found.sure ? "The app checks each link before it downloads."
     : "This page has several videos. The extension cannot tell which stream belongs to which, so check the name." });
-  const c = (o: Offer) => candidate(o.url, tab.url, false, o.kind);
+  const c = (o: Offer) => candidate(o.url, tab.url, false, o.kind, o.title ?? title);
+  // The page may have a newer link to something that the user already sent.
+  for (const o of found.offers) void offerNewer(o.url);
   showLinks($("links"), $("note"), found.offers, {
-    inspect: (o) => inspect(c(o)),
-    add: (o, height) => propose(c(o), undefined, height),
+    options: (o) => options(c(o)),
+    add: async (o, pick, again) => {
+      const r = await propose(c(o), pick, again);
+      if (r.type === "accepted") await remember(r.id, o.url);
+      return r;
+    },
   });
 }
 // Somebody may have turned on the button before it needed this permission.

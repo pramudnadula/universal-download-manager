@@ -4727,6 +4727,7 @@ version = "0.1.1"
 dependencies = [
  "m3u8-rs",
  "quick-xml 0.41.0",
+ "serde",
  "thiserror 2.0.21",
  "udm-core",
  "url",

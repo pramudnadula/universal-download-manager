@@ -14,7 +14,7 @@ use udm_link::{
     server::Link,
 };
 use udm_service::{
-    AddOptions, Added, CategoryRule, Destination, LibraryItem, Qualities, Schedule, Service, ServiceError, Settings,
+    AddOptions, Added, CategoryRule, Destination, LibraryItem, Options, Schedule, Service, ServiceError, Settings,
     SiteInfo, StoreError, View,
     assistant::{AiProvider, Help, NewProvider},
     site_rules::RulesInfo,
@@ -49,8 +49,8 @@ pub fn add_download(s: Svc, candidate: Candidate, options: AddOptions) -> Reply<
     Ok(s.add(candidate, options)?)
 }
 #[tauri::command]
-pub async fn list_qualities(s: Svc<'_>, candidate: Candidate, private_confirmed: bool) -> Reply<Qualities> {
-    Ok(s.qualities(candidate, private_confirmed).await?)
+pub async fn list_options(s: Svc<'_>, candidate: Candidate, private_confirmed: bool) -> Reply<Options> {
+    Ok(s.options(candidate, private_confirmed).await?)
 }
 /// Describes a page of a known website, after the user tried to download it.
 #[tauri::command]

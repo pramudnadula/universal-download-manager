@@ -9,7 +9,7 @@ export type Kind = Candidate["kind"];
  *  - `blocked`: belongs to a website whose videos the app may not save */
 export type Role = Kind | "fetched" | "piece" | "blocked";
 export interface Item { url: string; role: Role; at: number; size?: number }
-export interface Offer { url: string; kind: Kind; size?: number }
+export interface Offer { url: string; kind: Kind; size?: number; title?: string }
 
 export interface Loaded {
   url: string;

@@ -159,6 +159,7 @@ mod tests {
             kind,
             page_origin: page.map(Into::into),
             suggested_name: None,
+            title: None,
             encrypted_media_seen: false,
         })
         .map(|s| s.id())

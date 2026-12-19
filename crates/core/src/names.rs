@@ -13,12 +13,19 @@ pub fn safe_file_name(suggested: &str) -> String {
         .map(|c| if matches!(c, '<' | '>' | ':' | '"' | '|' | '?' | '*') { '_' } else { c })
         .collect();
     // Leading dots hide files; Windows drops trailing dots and spaces.
-    let trimmed = cleaned.trim().trim_start_matches('.').trim_end_matches(['.', ' ']).trim();
+    let trimmed = cleaned.trim().trim_start_matches(['.', ' ']).trim_end_matches(['.', ' ']).trim();
     let mut name = if trimmed.is_empty() { "download".to_string() } else { trimmed.to_string() };
     if is_windows_reserved(&name) {
         name.insert(0, '_');
     }
     shorten(&name)
+}
+
+/// A file name, without an ending, from the title of a page or video.
+pub fn from_title(title: &str) -> Option<String> {
+    let words = title.replace(['/', '\\'], " ");
+    let short: String = words.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(120).collect();
+    short.chars().any(char::is_alphanumeric).then(|| safe_file_name(&short))
 }
 
 /// Control characters, plus text-direction marks that can disguise an extension.
@@ -84,6 +91,14 @@ pub fn resolve_inside(root: &Path, relative: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn titles_become_names() {
+        assert_eq!(from_title(" AC/DC:  Live \n 2026 ").as_deref(), Some("AC DC_ Live 2026"));
+        assert_eq!(from_title("../../etc/passwd").as_deref(), Some("etc passwd"));
+        assert_eq!((from_title(" - "), from_title("")), (None, None));
+        assert!(from_title(&"é".repeat(500)).unwrap().len() <= 200);
+    }
 
     #[test]
     fn strips_paths_and_unsafe_characters() {

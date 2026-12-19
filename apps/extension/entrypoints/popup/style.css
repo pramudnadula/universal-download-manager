@@ -2,8 +2,9 @@
 body { width: 320px; margin: 0; padding: 14px; display: grid; gap: 10px; }
 p, ul { margin: 0; padding: 0; } ul { list-style: none; display: grid; gap: 6px; } p:empty, ul:empty { display: none; }
 li { display: flex; gap: 8px; align-items: center; justify-content: space-between; } small { display: block; opacity: .75; }
-.choices { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; }
-li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li { flex-wrap: wrap; } .choices { display: flex; flex-wrap: wrap; gap: 6px; justify-content: end; flex: 1 0 auto; max-width: 100%; }
+.choices label { width: 100%; display: grid; gap: 2px; } select { font: inherit; padding: 4px; max-width: 100%; }
+li span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #8886; cursor: pointer; }
 label { display: flex; gap: 8px; align-items: flex-start; }
 #panel { display: grid; gap: 4px; padding: 10px; border: 1px solid #8886; border-radius: 8px; } #panel[hidden] { display: none; }

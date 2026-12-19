@@ -184,6 +184,12 @@ impl Store {
         id.map(|s| s.parse().map_err(|_| StoreError::Invalid("id".into()))).transpose()
     }
 
+    /// Says who asked for a download, if it came through the browser.
+    pub fn request_key(&self, id: DownloadId) -> Result<Option<String>> {
+        let key = self.db.query_row("SELECT request_key FROM download WHERE id=?1", [id.to_string()], |r| r.get(0));
+        Ok(key.optional()?.flatten())
+    }
+
     const SELECT: &str = "SELECT d.id,d.kind,d.state,d.display_name,d.destination_id,t.root_path,d.relative_path,
         d.priority,d.total_bytes,d.error_code,d.error_detail,d.created_at,d.finished_at,d.revision,
         s.url,s.page_origin,s.private_ok,s.validator_kind,s.validator,
@@ -335,7 +341,10 @@ impl Store {
 
     pub fn remove(&self, id: DownloadId) -> Result<()> {
         self.db.execute("DELETE FROM download WHERE id=?1", [id.to_string()])?;
-        self.db.execute("DELETE FROM setting WHERE key IN ('name.'||?1, 'height.'||?1)", [id.to_string()])?;
+        self.db.execute(
+            "DELETE FROM setting WHERE key IN ('name.'||?1, 'height.'||?1, 'pick.'||?1, 'title.'||?1)",
+            [id.to_string()],
+        )?;
         Ok(())
     }
 

@@ -53,6 +53,7 @@ fn job(url: &str, private: bool) -> ApprovedJob {
         kind: DownloadKind::File,
         page_origin: None,
         suggested_name: None,
+        title: None,
         encrypted_media_seen: false,
     };
     policy::approve(DownloadId::new(), &c, &PolicyContext { private_address_confirmed: private, ..Default::default() })

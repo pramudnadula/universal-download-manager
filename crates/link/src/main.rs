@@ -29,7 +29,8 @@ async fn main() {
         let reply = reply.unwrap_or_else(|| {
             app = None;
             let id = serde_json::from_slice::<serde_json::Value>(&message).unwrap_or_default();
-            Reply::error(id["requestId"].as_str().unwrap_or_default(), ErrorCode::AppNotRunning).to_bytes()
+            let v = if id["v"] == 2 { 2 } else { 1 };
+            Reply::error(v, id["requestId"].as_str().unwrap_or_default(), ErrorCode::AppNotRunning).to_bytes()
         });
         if write_frame(&mut output, &reply).await.is_err() {
             return;

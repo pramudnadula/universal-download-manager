@@ -14,6 +14,7 @@ fn candidate(url: &str, page: Option<&str>) -> Candidate {
         kind: DownloadKind::File,
         page_origin: page.map(Into::into),
         suggested_name: None,
+        title: None,
         encrypted_media_seen: false,
     }
 }
