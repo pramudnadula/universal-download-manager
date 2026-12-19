@@ -1,3 +1,5 @@
+import sites from "./sites.json";
+
 export const HOST = "org.udm.host";
 
 export interface Candidate {
@@ -7,12 +9,32 @@ export interface Candidate {
   suggestedName?: string;
   encryptedMediaSeen: boolean;
 }
+/** What the app says about a page of a website that it knows. */
+export interface SiteInfo {
+  name: string; drm: boolean; message: string; title?: string; author?: string; seconds?: number; thumbnail?: string;
+  official?: { label: string; url: string };
+}
 export type Reply =
+  | { type: "site"; site: SiteInfo | undefined }
   | { type: "ready"; approved: boolean }
   | { type: "accepted"; id: string }
   | { type: "verdict"; message: string; decision: string }
   | { type: "qualities"; heights: number[] }
   | { type: "error"; code: string };
+
+function parseSite(raw: unknown): SiteInfo | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const r = raw as Record<string, unknown>, o = r.official as Record<string, unknown> | null | undefined;
+  const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  const name = text(r.name), message = text(r.message), label = text(o?.label), url = text(o?.url);
+  if (!name || !message || typeof r.drm !== "boolean") return undefined;
+  return {
+    name, message, drm: r.drm, title: text(r.title), author: text(r.author),
+    seconds: typeof r.seconds === "number" && r.seconds > 0 ? r.seconds : undefined,
+    thumbnail: text(r.thumbnail)?.startsWith("data:image/") ? text(r.thumbnail) : undefined,
+    official: label && url?.startsWith("https://") ? { label, url } : undefined,
+  };
+}
 
 /** Anything unexpected becomes an error, never a success. */
 export function parseReply(raw: unknown, requestId: string): Reply {
@@ -25,6 +47,7 @@ export function parseReply(raw: unknown, requestId: string): Reply {
   if (r.type === "error" && typeof r.code === "string") return { type: "error", code: r.code };
   if (r.type === "qualities" && Array.isArray(r.heights) && r.heights.every((h) => Number.isInteger(h) && h > 0))
     return { type: "qualities", heights: r.heights as number[] };
+  if (r.type === "site") return { type: "site", site: parseSite(r.site) };
   const v = r.verdict as Record<string, unknown> | undefined;
   if (r.type === "verdict" && typeof v?.message === "string" && typeof v.decision === "string")
     return { type: "verdict", message: v.message, decision: v.decision };
@@ -34,7 +57,7 @@ export function parseReply(raw: unknown, requestId: string): Reply {
 export function describe(r: Reply): string {
   if (r.type === "accepted") return "Added to the app.";
   if (r.type === "ready") return r.approved ? "Connected to the app." : "Approve this extension in the app.";
-  if (r.type === "qualities") return "";
+  if (r.type === "qualities" || r.type === "site") return "";
   if (r.type === "verdict")
     return r.decision === "needs_confirmation" ? `${r.message} Add the link in the app to confirm.` : r.message;
   switch (r.code) {
@@ -65,28 +88,48 @@ export function mediaLinks(urls: string[]): string[] {
 /** What to offer: streams first, then files. While a page plays a stream, its
  *  other media files are mostly pieces, so only those in a player count. */
 export function pick(seen: string[], playing: string[]): string[] {
-  const all = mediaLinks([...seen, ...playing]), players = mediaLinks(playing);
+  // Known websites do not let the app save their videos, also inside other pages.
+  const free = (urls: string[]) => mediaLinks(urls).filter((u) => !ownerOf(u));
+  const all = free([...seen, ...playing]), players = free(playing);
   const streams = all.filter((u) => kindOf(u) !== "file");
   return [...streams, ...(streams.length ? players.filter((u) => kindOf(u) === "file") : all)].slice(0, 20);
 }
 
-const NOT_OFFERED: [sites: string[], why: string][] = [
-  [["youtube.com", "youtu.be", "youtube-nocookie.com"],
-    "YouTube does not offer its videos as files, so the app cannot save them. Use YouTube's own Download button if the video has one."],
-  [["netflix.com", "primevideo.com", "disneyplus.com"],
-    "This service protects its videos with DRM, so the app cannot save them. Use the download button in the service's own app."],
-];
-/** Sites where looking for media is pointless. */
-export const SKIPPED = NOT_OFFERED.flatMap(([sites]) => sites);
-/** Why a site is not supported, or nothing if it may be. */
-export function whyNot(page: string | undefined): string | undefined {
+/** Websites the app knows. The app's own modules decide; a test there keeps
+ *  this list equal to them. */
+export interface KnownSite { name: string; drm: boolean; hosts: string[]; media: string[] }
+const KNOWN: KnownSite[] = sites;
+/** Pages where looking for media is pointless. */
+export const SKIPPED = KNOWN.flatMap((s) => s.hosts);
+function find(url: string | undefined, hosts: (s: KnownSite) => string[]): KnownSite | undefined {
+  if (!isWebLink(url) || !URL.canParse(url)) return undefined;
+  const host = new URL(url).hostname;
+  return KNOWN.find((s) => hosts(s).some((h) => host === h || host.endsWith(`.${h}`)));
+}
+export const siteOf = (page: string | undefined) => find(page, (s) => s.hosts);
+/** The known website that a media link belongs to. */
+export const ownerOf = (link: string) => find(link, (s) => [...s.hosts, ...s.media]);
+/** Used when the app cannot answer. */
+export const sorry = (s: KnownSite) => s.drm
+  ? `${s.name} protects its videos with DRM, so the app cannot save them.`
+  : `The app cannot save videos from ${s.name}.`;
+/** A GitHub form that contains only the website's name. The user sends it. */
+export function reportLink(page: string | undefined): string | undefined {
   if (!isWebLink(page)) return undefined;
   const host = new URL(page).hostname;
-  return NOT_OFFERED.find(([sites]) => sites.some((s) => host === s || host.endsWith(`.${s}`)))?.[1];
+  // Names from a private network stay private.
+  if (!/^[a-z0-9.-]+\.[a-z][a-z0-9-]+$/.test(host) || /\.(local|localhost|internal|test|lan|home|corp|arpa)$/.test(host)) return undefined;
+  return `https://github.com/pramudnadula/universal-download-manager/issues/new?${new URLSearchParams({
+    title: `Website support: ${host}`, body: `Please look into supporting ${host}.` })}`;
+}
+export function length(seconds: number): string {
+  const all = Math.round(seconds), two = (n: number) => String(n).padStart(2, "0");
+  const [h, m, s] = [Math.floor(all / 3600), Math.floor(all / 60) % 60, all % 60];
+  return h ? `${h}:${two(m)}:${two(s)}` : `${m}:${two(s)}`;
 }
 export function nothingFound(page: { streamed: boolean; frames: boolean }, allSites: boolean): string {
   if (page.streamed)
-    return "This page plays its video in pieces and shows no direct link, so the app cannot save it.";
+    return "This website is not supported. It plays its video in pieces and shows no direct link.";
   const more = page.frames && !allSites ? " The player may come from another site. Turn on the download button below to include it." : "";
   return `No direct media links found. Start the video, then try again.${more}`;
 }

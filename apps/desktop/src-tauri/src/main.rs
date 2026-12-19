@@ -106,6 +106,8 @@ fn main() {
             commands::list_downloads,
             commands::add_download,
             commands::list_qualities,
+            commands::describe_site,
+            commands::open_official,
             commands::pause_download,
             commands::resume_download,
             commands::cancel_download,

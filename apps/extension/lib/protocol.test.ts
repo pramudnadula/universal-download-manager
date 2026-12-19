@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { candidate, describe, mayTakeOver, mediaLinks, nothingFound, parseAsk, parseReply, pick, whyNot } from "./protocol";
+import { candidate, describe, length, mayTakeOver, mediaLinks, nothingFound, ownerOf, parseAsk, parseReply, pick, reportLink, siteOf, sorry } from "./protocol";
 
 test("only a matching, complete reply counts as accepted", () => {
   const ok = { v: 1, requestId: "a", type: "accepted", id: "x" };
@@ -32,14 +32,34 @@ test("streams come first and hide their own pieces", () => {
   expect(pick(seen, ["https://a.b/trailer.mp4"])).toEqual(["https://a.b/master.m3u8", "https://a.b/trailer.mp4"]);
   expect(pick([], ["https://a.b/v.mp4"])).toEqual(["https://a.b/v.mp4"]);
 });
-test("says why a site is not supported", () => {
-  expect(whyNot("https://www.youtube.com/watch?v=1")).toContain("YouTube");
-  expect(whyNot("https://youtu.be/1")).toContain("YouTube");
-  expect(whyNot("https://www.netflix.com/watch/1")).toContain("DRM");
-  for (const ok of ["https://notyoutube.com/", "https://youtube.com.a.b/", "chrome://extensions", undefined]) expect(whyNot(ok)).toBeUndefined();
+test("knows websites whose videos the app may not save", () => {
+  expect(siteOf("https://www.youtube.com/watch?v=1")?.name).toBe("YouTube");
+  expect(siteOf("https://youtu.be/1")?.name).toBe("YouTube");
+  expect(sorry(siteOf("https://www.netflix.com/watch/1")!)).toContain("DRM");
+  for (const ok of ["https://notyoutube.com/", "https://youtube.com.a.b/", "chrome://extensions", undefined]) expect(siteOf(ok)).toBeUndefined();
+  expect(ownerOf("https://video.twimg.com/a.mp4")?.name).toBe("X");
+  expect(pick(["https://vod.vimeocdn.com/a/master.m3u8", "https://a.b/own.mp4"], [])).toEqual(["https://a.b/own.mp4"]);
+});
+test("explains when nothing was found", () => {
   expect(nothingFound({ streamed: true, frames: true }, false)).toContain("in pieces");
   expect(nothingFound({ streamed: false, frames: true }, false)).toContain("another site");
   expect(nothingFound({ streamed: false, frames: true }, true)).not.toContain("another site");
+});
+test("a report names only the website, and never a private one", () => {
+  const link = new URL(reportLink("https://videos.example.com/private/page?user=me#x")!);
+  expect(link.origin + link.pathname).toBe("https://github.com/pramudnadula/universal-download-manager/issues/new");
+  expect([...link.searchParams.values()].join()).toBe("Website support: videos.example.com,Please look into supporting videos.example.com.");
+  for (const no of ["http://localhost/a", "http://192.168.0.1/", "http://nas/", "http://tv.local/", "http://[::1]/", "file:///a", undefined])
+    expect(reportLink(no)).toBeUndefined();
+});
+test("reads a website's description strictly", () => {
+  const site = { name: "YouTube", drm: false, message: "No.", title: "T", author: null, seconds: 5, thumbnail: "data:image/png;base64,AA", official: { label: "Open", url: "https://a.b/" } };
+  const read = (site: unknown) => parseReply({ v: 1, requestId: "a", type: "site", site }, "a");
+  expect(read(site)).toMatchObject({ type: "site", site: { title: "T", seconds: 5, official: { label: "Open" } } });
+  expect(read({ ...site, thumbnail: "https://a.b/x.png", official: { label: "Open", url: "javascript:1" } }))
+    .toMatchObject({ site: { thumbnail: undefined, official: undefined } });
+  for (const bad of [null, {}, { ...site, drm: "no" }, { ...site, message: 1 }]) expect(read(bad)).toEqual({ type: "site", site: undefined });
+  expect([length(65), length(3723.4)]).toEqual(["1:05", "1:02:03"]);
 });
 test("a page can only ask for media links", () => {
   expect(parseAsk({ type: "add", url: "https://a.b/s.m3u8", height: 720 })).toEqual({ type: "add", url: "https://a.b/s.m3u8", height: 720 });

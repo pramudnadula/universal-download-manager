@@ -13,12 +13,15 @@ export async function isOn(): Promise<boolean> {
 async function apply() {
   const on = await isOn();
   const have = (await browser.scripting.getRegisteredContentScripts({ ids: [ID] })).length > 0;
-  if (on && !have) {
-    await browser.scripting.registerContentScripts([{
+  if (on) {
+    const script = {
       id: ID, js: ["watch.js"], matches: SITES, excludeMatches: SKIPPED.map((s) => `*://*.${s}/*`),
-      allFrames: true, runAt: "document_start",
-    }]);
-  } else if (!on && have) {
+      allFrames: true, runAt: "document_start" as const,
+    };
+    // The list of skipped websites may have changed since the last time.
+    if (have) await browser.scripting.updateContentScripts([script]);
+    else await browser.scripting.registerContentScripts([script]);
+  } else if (have) {
     await browser.scripting.unregisterContentScripts({ ids: [ID] });
   }
 }

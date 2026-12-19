@@ -68,6 +68,10 @@ export const minuteOf = (clock: string) => {
   const [h = 0, m = 0] = clock.split(":").map(Number);
   return h * 60 + m;
 };
+export function length(seconds: number): string {
+  const two = (n: number) => String(n).padStart(2, "0"), h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60;
+  return h ? `${h}:${two(m)}:${two(seconds % 60)}` : `${m}:${two(seconds % 60)}`;
+}
 /** Streams may offer several qualities. */
 export const isStream = (url: string) => URL.canParse(url) && /\.(m3u8|mpd)$/i.test(new URL(url).pathname);
 /** One link per line. Other text is ignored. */

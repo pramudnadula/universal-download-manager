@@ -12,6 +12,10 @@ export interface Download {
 export interface Progress { id: string; received: number; total: number | null; bytesPerSecond: number }
 export interface Verdict { decision: "allowed" | "needs_confirmation" | "refused"; reason: string; message: string }
 export type Added = { result: "accepted"; id: string } | { result: "not_allowed"; verdict: Verdict };
+export interface SiteInfo {
+  site: string; name: string; drm: boolean; message: string; title: string | null; author: string | null; seconds: number | null;
+  thumbnail: string | null; official: { label: string; url: string } | null;
+}
 export type Qualities = { result: "found"; heights: number[] } | { result: "not_allowed"; verdict: Verdict };
 export interface Settings {
   maxActive: number; connections: number; speedLimitBps: number; blockedHosts: string[]; verifyLibrary: boolean; maxHeight: number | null;
@@ -48,6 +52,8 @@ export interface AddOptions {
 export const api = {
   list: () => invoke<Download[]>("list_downloads"),
   add: (url: string, options: AddOptions) => invoke<Added>("add_download", { candidate: { url, kind: "file" }, options }),
+  describeSite: (url: string) => invoke<SiteInfo | null>("describe_site", { url }),
+  openOfficial: (site: string) => invoke<void>("open_official", { site }),
   qualities: (url: string, privateConfirmed: boolean) =>
     invoke<Qualities>("list_qualities", { candidate: { url, kind: "file" }, privateConfirmed }),
   pause: (id: string) => invoke<void>("pause_download", { id }),

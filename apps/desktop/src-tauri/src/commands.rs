@@ -15,7 +15,7 @@ use udm_link::{
 };
 use udm_service::{
     AddOptions, Added, CategoryRule, Destination, LibraryItem, Qualities, Schedule, Service, ServiceError, Settings,
-    StoreError, View,
+    SiteInfo, StoreError, View,
     assistant::{AiProvider, Help, NewProvider},
     site_rules::RulesInfo,
 };
@@ -51,6 +51,17 @@ pub fn add_download(s: Svc, candidate: Candidate, options: AddOptions) -> Reply<
 #[tauri::command]
 pub async fn list_qualities(s: Svc<'_>, candidate: Candidate, private_confirmed: bool) -> Reply<Qualities> {
     Ok(s.qualities(candidate, private_confirmed).await?)
+}
+/// Describes a page of a known website, after the user tried to download it.
+#[tauri::command]
+pub async fn describe_site(s: Svc<'_>, url: String) -> Reply<Option<SiteInfo>> {
+    Ok(s.describe_site(&url, 512 << 10).await)
+}
+/// Opens the website's own page for getting files. The window cannot choose it.
+#[tauri::command(async)]
+pub fn open_official(app: AppHandle, site: String) -> Reply<()> {
+    let page = udm_sites::by_id(&site).and_then(|s| s.official()).ok_or_else(|| fail("There is no page to open."))?;
+    app.opener().open_url(page.url, None::<&str>).map_err(fail)
 }
 #[tauri::command]
 pub async fn pause_download(s: Svc<'_>, id: DownloadId) -> Reply<()> {

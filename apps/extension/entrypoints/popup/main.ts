@@ -1,9 +1,10 @@
 import { browser } from "wxt/browser";
-import { hello, inspect, propose } from "../../lib/app";
+import { describeSite, hello, inspect, propose } from "../../lib/app";
 import { allowed, isOn, SITES } from "../../lib/button";
 import { showLinks } from "../../lib/list";
 import { scan } from "../../lib/page";
-import { candidate, describe, nothingFound, whyNot } from "../../lib/protocol";
+import { showPanel, type Panel } from "../../lib/panel";
+import { candidate, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -14,21 +15,57 @@ void browser.storage.session.get("last").then(({ last }) => {
   void browser.action.setBadgeText({ text: "" });
 });
 
-$("find").addEventListener("click", async () => {
+const show = (p: Panel) => showPanel($("panel"), p, (url) => void browser.tabs.create({ url }));
+
+/** Asks the app about a website that it knows. */
+async function showKnown(url: string, site: KnownSite, title: string | undefined) {
+  $("note").textContent = `Asking the app about ${site.name}`;
+  const r = await describeSite(url);
+  $("note").textContent = r.type === "error" && r.code !== "bad_request" ? describe(r) : "";
+  const s = r.type === "site" ? r.site : undefined;
+  show({
+    title: s?.title ?? title, author: s?.author, seconds: s?.seconds, picture: s?.thumbnail, link: s?.official,
+    state: site.drm ? "Protected by DRM" : `${site.name}: download not allowed`, text: s?.message ?? sorry(site),
+  });
+}
+
+async function find() {
   $("links").replaceChildren();
+  $("panel").hidden = true;
+  $("note").textContent = "Looking at this page";
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined) return;
-  const no = whyNot(tab.url);
-  if (no) { $("note").textContent = no; return; }
+  const site = siteOf(tab.url);
+  if (site) return showKnown(tab.url!, site, tab.title);
   let found;
   try { found = await scan(tab.id); } catch { $("note").textContent = "This page cannot be read."; return; }
-  if (found.encrypted) { $("note").textContent = "This page plays DRM-protected media, which the app does not download."; return; }
-  $("note").textContent = found.links.length ? "" : nothingFound(found, await allowed());
+  const { title } = tab, { seconds, poster: picture } = found;
+  if (found.encrypted) {
+    $("note").textContent = "";
+    return show({ title, state: "Protected by DRM", text: "This page plays DRM-protected media, which the app does not download." });
+  }
+  if (!found.links.length) {
+    const known = found.known ? siteOf(found.known) ?? ownerOf(found.known) : undefined;
+    if (known) return showKnown(found.known!, known, title);
+    const url = reportLink(tab.url);
+    $("note").textContent = "";
+    return show({
+      title, state: "No download found", text: nothingFound(found, await allowed()),
+      link: url ? { label: "Report this website on GitHub", url } : undefined,
+    });
+  }
+  $("note").textContent = "";
+  show({ title, seconds, picture, state: "Media found", text: "The app checks each link before it downloads." });
   const c = (url: string) => candidate(url, tab.url, false);
   showLinks($("links"), $("note"), found.links, {
     inspect: (url) => inspect(c(url)),
     add: (url, height) => propose(c(url), undefined, height),
   });
+}
+$("find").addEventListener("click", async () => {
+  const b = $<HTMLButtonElement>("find");
+  b.disabled = true;
+  try { await find(); } finally { b.disabled = false; }
 });
 
 const button = $<HTMLInputElement>("button");

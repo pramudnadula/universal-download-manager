@@ -6,3 +6,6 @@ li { display: flex; gap: 8px; align-items: center; justify-content: space-betwee
 li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #8886; cursor: pointer; }
 label { display: flex; gap: 8px; align-items: flex-start; }
+#panel { display: grid; gap: 4px; padding: 10px; border: 1px solid #8886; border-radius: 8px; } #panel[hidden] { display: none; }
+#panel img { width: 100%; max-height: 170px; object-fit: cover; border-radius: 6px; }
+.title { overflow-wrap: anywhere; } .about { opacity: .75; } .state { font-weight: 600; } #panel button { justify-self: start; margin-top: 4px; }

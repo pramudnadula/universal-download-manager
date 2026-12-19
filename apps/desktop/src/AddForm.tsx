@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type Destination, type Qualities, type Schedule, type Verdict } from "./api";
+import { api, type Destination, type Qualities, type Schedule, type SiteInfo, type Verdict } from "./api";
 import { helpText } from "./Extras";
-import { isStream, linksIn } from "./format";
+import { isStream, length, linksIn } from "./format";
 
 export type Run = (work: Promise<unknown>) => Promise<void>;
 
@@ -13,7 +13,7 @@ export function AddForm({ run }: { run: Run }) {
   const [schedule, setSchedule] = useState<number | null>(null);
   const [folders, setFolders] = useState<Destination[]>([]);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
-  const [notes, setNotes] = useState<{ url: string; verdict: Verdict; maxHeight: number | null }[]>([]);
+  const [notes, setNotes] = useState<{ url: string; verdict: Verdict; maxHeight: number | null; site?: SiteInfo | null }[]>([]);
   const [tip, setTip] = useState("");
   const links = linksIn(text);
   const stream = links.length === 1 && isStream(links[0]!) ? links[0]! : null;
@@ -41,6 +41,11 @@ export function AddForm({ run }: { run: Run }) {
       if (r.result === "not_allowed") refused.push({ url, verdict: r.verdict, maxHeight });
     }
     setNotes((old) => [...old.filter((n) => !urls.includes(n.url)), ...refused]);
+    // The answer is already shown. The title and picture follow when they arrive.
+    for (const { url, verdict } of refused) {
+      if (verdict.reason !== "site_not_authorised" && verdict.reason !== "drm_protected") continue;
+      void api.describeSite(url).then((site) => setNotes((old) => old.map((n) => (n.url === url ? { ...n, site } : n))), () => {});
+    }
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -94,9 +99,13 @@ export function AddForm({ run }: { run: Run }) {
           </label>
         </div>
       )}
-      {notes.map(({ url, verdict, maxHeight }) => (
+      {notes.map(({ url, verdict, maxHeight, site }) => (
         <div key={url} className={`note ${verdict.decision}`} role="status">
-          <div className="grow"><strong className="clip">{url}</strong><p>{verdict.message}</p></div>
+          {site?.thumbnail && <img src={site.thumbnail} alt="" />}
+          <div className="grow"><strong className="clip">{site?.title ?? url}</strong>
+            {site && (site.author || site.seconds) && <p className="hint">{[site.author, site.seconds && length(site.seconds)].filter(Boolean).join(" \u00b7 ")}</p>}
+            <p>{verdict.message}</p></div>
+          {site?.official && <button type="button" onClick={() => void run(api.openOfficial(site.site))}>{site.official.label}</button>}
           {verdict.decision === "needs_confirmation" &&
             <button type="button" onClick={() => void run(add([url], true, maxHeight))}>Download anyway</button>}
           <button type="button" onClick={() => setNotes(notes.filter((n) => n.url !== url))}>Dismiss</button>
