@@ -226,7 +226,7 @@ export default defineUnlistedScript(() => {
     add: ({ url, title }, pick, again) => send({ type: "add", url, title, pick, again }),
     progress: (id) => send({ type: "progress", id }),
   };
-  const answers = new Answers(act.options, redraw);
+  const answers = (shared.udmAnswers = new Answers(act.options, redraw));
   const size = new ResizeObserver(redraw);
   const media = (shared.udmMedia = new PageMedia(redraw));
   const heard = (m: News) => { if (m?.type === "media") media.add(m.items); };

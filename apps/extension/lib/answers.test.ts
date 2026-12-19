@@ -27,13 +27,23 @@ test("a refusal is final, but a closed app is asked again later", async () => {
   reply = { type: "error", code: "app_not_running" };
   const b: Answers = new Answers(ask, () => { b.want(film); });
   b.want(film);
-  await vi.advanceTimersByTimeAsync(14_000);
+  await vi.advanceTimersByTimeAsync(1500);
   expect(ask).toHaveBeenCalledTimes(2);
   reply = good;
-  await vi.advanceTimersByTimeAsync(2000);
+  await vi.advanceTimersByTimeAsync(1000);
   expect(confirmed(b.get(film))).toBe(true);
   await vi.advanceTimersByTimeAsync(900_000);
   expect(ask).toHaveBeenCalledTimes(3);
+});
+test("a link that waits long does not hold up the next one", async () => {
+  const other = { ...film, url: "https://a.b/other.m3u8" }, asked: string[] = [];
+  const all = [film];
+  const a: Answers = new Answers(async (o) => { asked.push(o.url); return { type: "error", code: "busy" }; }, () => { for (const o of all) a.want(o); });
+  a.want(film);
+  await vi.advanceTimersByTimeAsync(20_000);
+  all.push(other); a.want(other);
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(asked.filter((u) => u === other.url).length).toBe(2);
 });
 test("nothing that the app can save means no button", () => {
   expect(confirmed({ type: "options", options: { videos: [], sounds: [], subtitles: [one], ffmpegMissing: true } })).toBe(false);

@@ -4,7 +4,8 @@ import type { Reply } from "./protocol";
 export const confirmed = (r: Reply | undefined) => r?.type === "options" && r.options.videos.length + r.options.sounds.length > 0;
 /** Trouble that can pass, such as an app that is not open. */
 const passing = (r: Reply) => r.type === "error";
-const FIRST_WAIT = 15_000, LONGEST_WAIT = 300_000, AT_ONCE = 3, MOST = 100;
+// Short trouble is over soon. Each further try waits twice as long.
+const FIRST_WAIT = 2_000, LONGEST_WAIT = 300_000, AT_ONCE = 3, MOST = 100;
 
 interface Known { reply?: Reply; asking: boolean; next: number; wait: number }
 /** Asks the app once about each media link and keeps the answer. */
@@ -12,6 +13,7 @@ export class Answers {
   private readonly all = new Map<string, Known>();
   private busy = 0;
   private timer?: ReturnType<typeof setTimeout>;
+  private due = Infinity;
   constructor(private readonly ask: (o: Offer) => Promise<Reply>, private readonly changed: () => void) {}
 
   get(o: Offer): Reply | undefined { return this.all.get(`${o.kind} ${keyOf(o.url)}`)?.reply; }
@@ -37,7 +39,12 @@ export class Answers {
     });
   }
   private later(ms: number) {
-    this.timer ??= setTimeout(() => { this.timer = undefined; this.changed(); }, ms + 50);
+    const due = Date.now() + ms;
+    // A link that waits long must not hold up one that is ready sooner.
+    if (due >= this.due) return;
+    clearTimeout(this.timer);
+    this.due = due;
+    this.timer = setTimeout(() => { this.due = Infinity; this.changed(); }, ms + 50);
   }
   stop() { clearTimeout(this.timer); }
 }

@@ -4,7 +4,8 @@ export const HOST = "org.udm.host";
 
 export interface Candidate {
   url: string;
-  kind: "file" | "hls" | "dash";
+  /** "site" is the page of a video. The app decides whether it can save it. */
+  kind: "file" | "hls" | "dash" | "site";
   pageOrigin?: string;
   suggestedName?: string;
   /** The title of the video or page. It names the file. */
@@ -17,6 +18,8 @@ export interface SiteInfo {
   official?: { label: string; url: string };
   /** Missing in answers of an older app. */
   link?: "video" | "post" | "other"; lookupText?: string; officialWay?: string;
+  /** Whether the app can save the video of this page. */
+  save?: "no" | "off" | "ready" | "open_video";
 }
 /** One thing that the app can save, as the website describes it. */
 export interface Choice {
@@ -52,6 +55,7 @@ function parseSite(raw: unknown): SiteInfo | undefined {
     official: label && url?.startsWith("https://") ? { label, url } : undefined,
     link: r.link === "video" || r.link === "post" || r.link === "other" ? r.link : undefined,
     lookupText: text(r.lookupText), officialWay: text(r.officialWay),
+    save: r.save === "ready" || r.save === "off" || r.save === "open_video" ? r.save : "no",
   };
 }
 
@@ -117,6 +121,9 @@ export function describe(r: Reply): string {
     case "reload_page": return "The extension was updated. Reload this page, then try again.";
     case "unreachable": return "The app could not read this stream from the site.";
     case "ffmpeg_missing": return "This video has separate sound and picture. Install FFmpeg, then try again.";
+    case "video_unavailable": return "This video is not available. It may be private, removed or limited to some countries.";
+    case "site_busy": return "The website refuses more requests for now. Try again later.";
+    case "site_failed": return "The app could not read this video. Update yt-dlp in the app's settings, then try again.";
     case "cannot_take_over": return "The app could not get the same file, so the browser kept it.";
     default: return "The app could not accept this download.";
   }
@@ -194,6 +201,8 @@ export function progressText(s: Status, speed = 0): string {
   }
 }
 const FAILED: Record<string, string> = {
+  video_unavailable: "This video is not available.", site_busy: "The website refuses more requests for now. Try again later.",
+  site_failed: "The website may have changed. Update yt-dlp in the app's settings.", site_tool_off: "Turn on website downloads in the app's settings.",
   forbidden: "The site refused access. The link may have expired.", expired_link: "The link no longer works. Reload the page.",
   login_or_paywall: "The site requires you to sign in or pay.", drm_protected: "This video is protected by DRM.",
   encrypted_stream: "This stream is encrypted, so it cannot be saved.", live_stream: "This is a live stream. Only finished videos can be saved.",
@@ -202,7 +211,7 @@ const FAILED: Record<string, string> = {
 };
 export function qualityText(c: Choice, sound = false): string {
   if (sound) return ["Sound only", trackText(c)].filter(Boolean).join(" \u00b7 ");
-  return c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : "Original";
+  return c.height ? `${c.height}p${c.fps && c.fps > 30 ? c.fps : ""}` : c.name ?? "Original";
 }
 export const sizeText = (c: Choice) => (c.size ? `${c.exact ? "" : "about "}${bytes(c.size)}` : "Unknown");
 /** Only what is known, such as "1080p50 \u00b7 MP4 \u00b7 H.264 \u00b7 about 45 MB". */

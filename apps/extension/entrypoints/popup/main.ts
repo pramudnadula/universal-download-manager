@@ -28,10 +28,15 @@ async function showKnown(url: string, site: KnownSite, title: string | undefined
   const [r, seen] = await Promise.all([describeSite(url), look]);
   $("note").textContent = r.type === "error" && r.code !== "bad_request" ? describe(r) : "";
   const s = r.type === "site" ? r.site : undefined;
+  const ready = s?.save === "ready" && !site.drm && !seen?.encrypted;
   show({
     title: s?.title ?? title, author: s?.author, seconds: s?.seconds, picture: s?.thumbnail, link: s?.official,
     ...siteFacts(site, s, seen), text: s?.message ?? sorry(site),
+    // The qualities matter most now, so they must not start far below.
+    ...(ready && { facts: undefined, link: undefined }),
   });
+  const own = s?.title ?? title;
+  if (ready) list([{ url, kind: "site", ...(own && { title: own }) }], url, own, false);
 }
 
 async function find() {
@@ -62,19 +67,22 @@ async function find() {
   $("note").textContent = "";
   show({ title, seconds, picture, state: "Media found", text: found.sure ? "The app checks each link before it downloads."
     : "This page has several videos. The extension cannot tell which stream belongs to which, so check the name." });
-  const c = (o: Offer) => candidate(o.url, tab.url, false, o.kind, o.title ?? title);
   // The page may have a newer link to something that the user already sent.
   for (const o of found.offers) void offerNewer(o.url);
-  showDownloads({ list: $("links"), note: $("note"), jobs: $("jobs") }, found.offers, {
+  list(found.offers, tab.url, title, true);
+}
+/** Lists what can be saved. The app reads the options of each offer. */
+function list(offers: Offer[], page: string | undefined, title: string | undefined, names: boolean) {
+  showDownloads({ list: $("links"), note: $("note"), jobs: $("jobs") }, offers, {
     progress,
     // This question comes before the user chose anything, so it has no title.
-    options: (o) => options(candidate(o.url, tab.url, false, o.kind)),
+    options: (o) => options(candidate(o.url, page, false, o.kind)),
     add: async (o, pick, again) => {
-      const r = await propose(c(o), pick, again);
-      if (r.type === "accepted") await remember(r.id, o.url);
+      const r = await propose(candidate(o.url, page, false, o.kind, o.title ?? title), pick, again);
+      if (r.type === "accepted" && o.kind !== "site") await remember(r.id, o.url);
       return r;
     },
-  }, { names: true });
+  }, { names });
 }
 // Somebody may have turned on the button before it needed this permission.
 let missing = false;

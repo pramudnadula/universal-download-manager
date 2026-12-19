@@ -4,7 +4,7 @@ import { sync } from "../lib/button";
 import { scan } from "../lib/page";
 import { forget, forgetAll, known, ofDocument, watchResponses } from "../lib/register";
 import { remember } from "../lib/sent";
-import { candidate, cleanTitle, describe, isWebLink, kindFor, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
+import { candidate, cleanTitle, describe, isWebLink, kindFor, mayTakeOver, parseAsk, siteOf, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
 
@@ -45,8 +45,10 @@ export default defineBackground(() => {
     }));
   });
   browser.contextMenus.onClicked.addListener(async (info, tab) => {
-    const url = info.linkUrl ?? info.srcUrl;
     if (info.menuItemId !== MENU) return;
+    const direct = info.linkUrl ?? info.srcUrl;
+    // Players of known websites have no direct link, but their page has one.
+    const url = !isWebLink(direct) && siteOf(info.pageUrl) ? info.pageUrl : direct;
     if (!isWebLink(url)) {
       await report({ type: "verdict", decision: "refused", message: "This item has no direct link. Try Find media in the extension's menu." });
       return;

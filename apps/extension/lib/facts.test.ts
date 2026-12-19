@@ -12,6 +12,13 @@ test("finding a video never looks like being able to save it", () => {
   expect(read(youtube, info, seen)).toEqual(["YouTube: download not allowed", "Found on this page.", "Found, from YouTube.", "Not available in this app.", "YouTube Studio."]);
   expect(read(youtube, { ...info, officialWay: undefined }, { ...seen, videos: 3 })).toMatchObject({ 1: "Several players found on this page.", 4: "None found." });
 });
+test("says what the app can do with the video", () => {
+  const says = (save: SiteInfo["save"], g = seen) => { const all = read(youtube, { ...info, save }, g); return [all[0], all[3]]; };
+  expect(says("ready")).toEqual(["YouTube: ready to save", "Choose a quality below."]);
+  expect(says("off")).toEqual(["YouTube: website downloads are off", "Possible after you turn on website downloads in the app."]);
+  expect(says("open_video")).toEqual(["YouTube: open one video", "Open the page of one video first."]);
+  expect(says("ready", { ...seen, encrypted: true })).toEqual(["Protected by DRM", "Not possible. The video is protected by DRM."]);
+});
 test("says when there is no video, or only a link to one", () => {
   expect(read(youtube, { ...info, link: "other" }, { ...seen, videos: 0 }).slice(0, 2)).toEqual(["YouTube: no video found here", "None found on this page."]);
   expect(read(youtube, info, { ...seen, videos: 0 })[1]).toContain("no player was found");
