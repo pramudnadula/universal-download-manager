@@ -26,6 +26,14 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   received and kept the chosen quality. Because the app refuses local addresses
   from the extension, the test supplied the list of qualities. Reading a
   stream's qualities and saving the chosen one have their own automated tests.
+- Modules for nine video websites and three DRM services: links, reasons and the
+  rule that their videos are refused (automated tests). Titles and pictures from
+  the real YouTube, Vimeo and Dailymotion services.
+- The panel in the extension, in hidden Chrome: YouTube and an embedded Vimeo
+  player with their real titles, DRM, media found, not supported, and the report
+  form, which was opened but never sent. The pages themselves were local copies.
+- The refusal with title, picture and official page in the app's window, with
+  stand-in answers from the app.
 - Choosing a quality in the app's window, with stand-in answers from the app.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.

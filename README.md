@@ -16,13 +16,17 @@ and what is missing.
   extension in the app.
 - Can show a download button on videos, if you turn it on in the extension.
 - Lets you choose a quality, such as 1080p or 720p, when a stream offers several.
+- Explains why a video from YouTube, Vimeo, Facebook and similar sites cannot be
+  saved, and links to the official way where there is one.
 - Shows everything you downloaded in a searchable library.
 - Can explain failed downloads with an optional assistant. It is off until you
   turn it on, and sends only the kinds of data you allow.
 
 It does not download DRM-protected, encrypted or live streams, so it does not
 work with Netflix, Prime Video or Disney+. It does not download from YouTube
-either, because YouTube does not offer its videos as files. It contains no decryption code.
+or other large video sites either, because they do not allow it or we could not
+confirm that they do.
+[Website support](docs/website-support.md) explains each one. It contains no decryption code.
 Download only files that you are allowed to.
 
 ## Download
@@ -99,6 +103,7 @@ Without FFmpeg, the test for joining sound and video only checks the message.
 | `crates/core` | Shared types, download policy, safe file names |
 | `crates/engine` | HTTP download engine |
 | `crates/media` | Readers for clear HLS and DASH, and protection checks |
+| `crates/sites` | One module for each known website |
 | `crates/store` | SQLite storage |
 | `crates/service` | Queue, schedules, categories, library |
 | `crates/link` | Connection between the extension and the app |

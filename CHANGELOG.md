@@ -7,8 +7,13 @@
 - With the button on, the extension also finds players that come from another
   site, and links it missed before on long pages.
 - New: choose a quality, such as 1080p or 720p, in the extension or the app.
-- The extension now explains why videos on YouTube, Netflix, Prime Video and
-  Disney+, or videos played in pieces, cannot be saved.
+- New: a panel shows what was found on a page, with title, picture and length
+  where possible, and says why a video cannot be saved.
+- Changed: the app no longer downloads videos from YouTube, Dailymotion, Vimeo,
+  Facebook, Instagram, TikTok, X, Twitch and Reddit by their links, because these
+  websites do not allow it or we could not confirm that they do. Downloads that
+  the website itself starts in your browser still work.
+- New: report an unsupported website through a GitHub form.
 
 ## 0.1.1
 
