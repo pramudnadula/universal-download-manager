@@ -125,16 +125,23 @@ async fn a_paused_stream_keeps_its_finished_segments() {
     let s = open(dir.path());
     let id = add(&s, &web.url("/v/media.m3u8"));
     let v = done(&s, id).await;
-    assert_eq!(
-        (v.error_code.as_deref(), v.received),
-        (Some("site_busy"), (whole().len() - fixture("4.m4s").len()) as u64)
-    );
+    // How many segments finished before the failure depends on timing, but the
+    // app must report and reuse exactly those.
+    let folder = dir.path().join("dl").join(format!(".{id}.segments"));
+    let kept: Vec<u64> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|e| e.unwrap())
+        .filter(|e| e.path().extension().is_some_and(|x| x == "seg"))
+        .map(|e| e.metadata().unwrap().len())
+        .collect();
+    assert!(!kept.is_empty());
+    assert_eq!((v.error_code.as_deref(), v.received), (Some("site_busy"), kept.iter().sum()));
     web.put("/v/4.m4s", Resource::new(fixture("4.m4s")));
     web.clear_seen();
     s.resume(id).unwrap();
     let v = done(&s, id).await;
     assert!(std::fs::read(v.path).unwrap() == whole());
-    assert_eq!(web.seen().len(), 2, "only the playlist and the missing segment");
+    assert_eq!(web.seen().len(), 1 + NAMES.len() - kept.len(), "only the playlist and the missing segments");
 }
 
 #[tokio::test]

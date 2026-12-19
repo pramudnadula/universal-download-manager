@@ -1,7 +1,7 @@
 //! Downloads finished, unencrypted HLS and DASH media.
 
 use crate::{Counter, Result, Service, ServiceError, categories, origin, part_file};
-use futures_util::{StreamExt, TryStreamExt, stream};
+use futures_util::{StreamExt, stream};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -64,7 +64,8 @@ impl Service {
                 self.discard(d.id)?;
             }
             Err(_) => {
-                let durable = counter.received.load(Ordering::Relaxed);
+                // Segments that were still open are gone, so only files count.
+                let durable = saved(&folder(&d)).unwrap_or(0);
                 let part = Part { index: 0, start: 0, end: None, durable };
                 self.store().save_plan(d.id, None, false, None, &[part])?;
             }
@@ -97,14 +98,7 @@ impl Service {
             .into_iter()
             .filter_map(|(n, t)| Some((n, t?)))
             .collect();
-        let have: u64 = fs::read_dir(&dir)
-            .map_err(EngineError::from)?
-            .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "seg"))
-            .filter_map(|e| e.metadata().ok())
-            .map(|m| m.len())
-            .sum();
-        counter.received.store(have, Ordering::Relaxed);
+        counter.received.store(saved(&dir).map_err(EngineError::from)?, Ordering::Relaxed);
 
         // The first file of each track shows whether the media is protected.
         // It is checked before anything else is fetched.
@@ -119,13 +113,15 @@ impl Service {
             .flat_map(|(name, t)| files(&dir, name, t).into_iter().skip(1).map(|(p, s)| (p, s, t.container)))
             .collect();
         let count = work.len() + tracks.len();
+        // One failure stops the other segments too.
+        let all = stop.child_token();
         let (done, done_bytes) = (AtomicUsize::new(0), AtomicU64::new(0));
         let jobs: Vec<_> = work
             .iter()
             .map(|(path, segment, container)| {
-                let (done, done_bytes) = (&done, &done_bytes);
+                let (done, done_bytes, all) = (&done, &done_bytes, &all);
                 async move {
-                    self.segment(job, segment, path, stop, counter).await?;
+                    self.segment(job, segment, path, all, counter).await?;
                     check(path, *container)?;
                     let size = fs::metadata(path).map_err(EngineError::from)?.len();
                     let bytes = done_bytes.fetch_add(size, Ordering::Relaxed) + size;
@@ -138,7 +134,20 @@ impl Service {
                 }
             })
             .collect();
-        stream::iter(jobs).buffer_unordered(self.settings().connections).try_collect::<()>().await?;
+        // Waits for every open segment, even after a failure. Otherwise a file
+        // could still be moving into place while the result is saved.
+        let mut running = stream::iter(jobs).buffer_unordered(self.settings().connections);
+        let mut failure = None;
+        while let Some(r) = running.next().await {
+            if let Err(e) = r {
+                all.cancel();
+                failure.get_or_insert(e);
+            }
+        }
+        drop(running);
+        if let Some(e) = failure {
+            return Err(e);
+        }
 
         let out = part_file(d);
         let mut joined = vec![];
@@ -204,6 +213,12 @@ impl Service {
             }
         }
     }
+}
+
+/// The size of all finished segments.
+fn saved(dir: &Path) -> io::Result<u64> {
+    let all = fs::read_dir(dir)?.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "seg"));
+    Ok(all.filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum())
 }
 
 fn files(dir: &Path, name: &str, t: &Track) -> Vec<(PathBuf, Segment)> {

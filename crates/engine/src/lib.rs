@@ -167,16 +167,22 @@ impl HttpEngine {
         received: &(dyn Fn(i64) + Send + Sync),
     ) -> Result<(), EngineError> {
         guard(job, url)?;
-        let temp = to.with_extension("new");
+        static ATTEMPT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let mut tries = 0;
         loop {
+            // A new name each time, so a late write of a stopped attempt can
+            // never reach the file of a newer one.
+            let attempt = ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let temp = to.with_extension(format!("{attempt}.new"));
             let mut count = 0u64;
             let r = tokio::select! {
+                biased;
                 _ = stop.cancelled() => Err(EngineError::Stopped),
                 r = self.try_segment(job, url, range, &temp, received, &mut count) => r,
             };
             if r.is_err() {
                 received(-(count as i64));
+                let _ = tokio::fs::remove_file(&temp).await;
             }
             if self.settle(r, &mut tries, stop).await?.is_some() {
                 return Ok(tokio::fs::rename(&temp, to).await?);
