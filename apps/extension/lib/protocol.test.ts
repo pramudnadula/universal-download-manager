@@ -51,6 +51,8 @@ test("reads a website's description strictly", () => {
   expect(read(site)).toMatchObject({ type: "site", site: { title: "T", seconds: 5, official: { label: "Open" } } });
   expect(read({ ...site, thumbnail: "https://a.b/x.png", official: { label: "Open", url: "javascript:1" } }))
     .toMatchObject({ site: { thumbnail: undefined, official: undefined } });
+  expect(read({ ...site, link: "post", lookupText: "Found.", officialWay: null })).toMatchObject({ site: { link: "post", lookupText: "Found.", officialWay: undefined } });
+  expect(read({ ...site, link: "x", lookupText: 1 })).toMatchObject({ site: { link: undefined, lookupText: undefined } });
   for (const bad of [null, {}, { ...site, drm: "no" }, { ...site, message: 1 }]) expect(read(bad)).toEqual({ type: "site", site: undefined });
   expect([length(65), length(3723.4)]).toEqual(["1:05", "1:02:03"]);
 });

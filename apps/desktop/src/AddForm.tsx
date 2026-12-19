@@ -131,7 +131,8 @@ export function AddForm({ run }: { run: Run }) {
           {site?.thumbnail && <img src={site.thumbnail} alt="" />}
           <div className="grow"><strong className="clip">{site?.title ?? url}</strong>
             {site && (site.author || site.seconds) && <p className="hint">{[site.author, site.seconds && length(site.seconds)].filter(Boolean).join(" \u00b7 ")}</p>}
-            <p>{verdict?.message ?? (duplicate?.finished ? `You already saved this as “${duplicate.name}”.` : `“${duplicate?.name}” is already on the list.`)}</p></div>
+            <p>{verdict?.message ?? (duplicate?.finished ? `You already saved this as “${duplicate.name}”.` : `“${duplicate?.name}” is already on the list.`)}</p>
+            {site && <dl className="facts"><dt>Details</dt><dd>{site.lookupText}</dd><dt>Official way</dt><dd>{site.officialWay ?? "None found."}</dd></dl>}</div>
           {site?.official && <button type="button" onClick={() => void run(api.openOfficial(site.site))}>{site.official.label}</button>}
           {verdict?.decision === "needs_confirmation" &&
             <button type="button" onClick={() => void run(add([url], true, pick))}>Download anyway</button>}

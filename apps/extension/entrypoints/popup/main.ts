@@ -3,9 +3,11 @@ import { describeSite, hello, options, progress, propose } from "../../lib/app";
 import { allowed, isOn, WATCHING } from "../../lib/button";
 import { showDownloads, TABLE_STYLE } from "../../lib/list";
 import type { Offer } from "../../lib/media";
-import { scan } from "../../lib/page";
+import { siteFacts } from "../../lib/facts";
+import type { Glance } from "../../lib/glance";
+import { look, scan } from "../../lib/page";
 import { showPanel, type Panel } from "../../lib/panel";
-import { candidate, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
+import { candidate, cleanTitle, describe, nothingFound, ownerOf, reportLink, siteOf, sorry, type KnownSite } from "../../lib/protocol";
 import { offerNewer, remember } from "../../lib/sent";
 
 document.head.append(Object.assign(document.createElement("style"), { textContent: TABLE_STYLE }));
@@ -21,14 +23,14 @@ void browser.storage.session.get("last").then(({ last }) => {
 const show = (p: Panel) => showPanel($("panel"), p, (url) => void browser.tabs.create({ url }));
 
 /** Asks the app about a website that it knows. */
-async function showKnown(url: string, site: KnownSite, title: string | undefined) {
+async function showKnown(url: string, site: KnownSite, title: string | undefined, look: Promise<Glance | undefined>) {
   $("note").textContent = `Asking the app about ${site.name}`;
-  const r = await describeSite(url);
+  const [r, seen] = await Promise.all([describeSite(url), look]);
   $("note").textContent = r.type === "error" && r.code !== "bad_request" ? describe(r) : "";
   const s = r.type === "site" ? r.site : undefined;
   show({
     title: s?.title ?? title, author: s?.author, seconds: s?.seconds, picture: s?.thumbnail, link: s?.official,
-    state: site.drm ? "Protected by DRM" : `${site.name}: download not allowed`, text: s?.message ?? sorry(site),
+    ...siteFacts(site, s, seen), text: s?.message ?? sorry(site),
   });
 }
 
@@ -39,7 +41,7 @@ async function find() {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined) return;
   const site = siteOf(tab.url);
-  if (site) return showKnown(tab.url!, site, tab.title);
+  if (site) return showKnown(tab.url!, site, cleanTitle(tab.title), look(tab.id));
   let found;
   try { found = await scan(tab.id); } catch { $("note").textContent = "This page cannot be read."; return; }
   const { title } = tab, { seconds, poster: picture } = found;
@@ -49,7 +51,7 @@ async function find() {
   }
   if (!found.offers.length) {
     const known = found.known ? siteOf(found.known) ?? ownerOf(found.known) : undefined;
-    if (known) return showKnown(found.known!, known, title);
+    if (known) return showKnown(found.known!, known, title, Promise.resolve({ videos: 0, encrypted: found.encrypted, framed: true }));
     const url = reportLink(tab.url);
     $("note").textContent = "";
     return show({

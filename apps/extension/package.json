@@ -10,6 +10,7 @@
     "build:firefox": "wxt build -b firefox",
     "check": "wxt prepare && tsc --noEmit",
     "test": "vitest run",
+    "check:websites": "wxt build && node e2e/run.mjs --websites",
     "test:browser": "wxt build && node e2e/run.mjs"
   },
   "devDependencies": {

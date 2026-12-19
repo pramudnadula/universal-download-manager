@@ -1,7 +1,8 @@
+import type { Fact } from "./facts";
 import { length } from "./protocol";
 
 export interface Panel {
-  title?: string; author?: string; seconds?: number; picture?: string; state: string; text?: string;
+  title?: string; author?: string; seconds?: number; picture?: string; state: string; text?: string; facts?: Fact[];
   link?: { label: string; url: string };
 }
 
@@ -23,6 +24,11 @@ export function showPanel(box: HTMLElement, p: Panel, open: (url: string) => voi
   const about = [p.author, p.seconds && length(p.seconds)].filter(Boolean).join(" \u00b7 ");
   if (about) parts.push(make("span", "about", about));
   parts.push(make("span", "state", p.state));
+  if (p.facts) {
+    const list = make("dl", "facts");
+    for (const f of p.facts) list.append(make("dt", "", f.name), make("dd", "", f.text));
+    parts.push(list);
+  }
   if (p.text) parts.push(make("p", "", p.text));
   if (p.link) {
     const { label, url } = p.link, b = document.createElement("button");

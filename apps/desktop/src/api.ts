@@ -16,6 +16,7 @@ export type Added = { result: "accepted"; id: string } | { result: "not_allowed"
 export interface SiteInfo {
   site: string; name: string; drm: boolean; message: string; title: string | null; author: string | null; seconds: number | null;
   thumbnail: string | null; official: { label: string; url: string } | null;
+  lookupText: string; officialWay: string | null;
 }
 /** One thing that a stream offers. */
 export interface Choice {

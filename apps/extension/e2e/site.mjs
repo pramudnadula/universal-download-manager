@@ -76,6 +76,8 @@ export const pages = {
   "/large": page(`const box = document.createElement("div"); for (let i = 0; i < 20000; i++) { const d = document.createElement(i % 50 ? "span" : "x-item"); d.textContent = i; box.append(d); } add().src = "/v.mp4"; document.body.append(box); setInterval(() => { box.firstChild.remove(); box.append(document.createElement("i")); }, 20)`),
   "/text": `${head}<p>No media here.</p>`,
   "/blog": `${head}<iframe src="https://player.vimeo.com/video/1084537"></iframe>`,
+  "/framed": `${head}<iframe src="https://consent.dailymotion.com/index.html"></iframe><iframe src="https://geo.dailymotion.com/player/x1.html"></iframe>`,
+  "/consent": `${head}<iframe src="https://consent.dailymotion.com/index.html"></iframe>`,
   "/watch": `${head}<p>A page of a known website.</p>`,
   "/video/1084537": page(`hls("https://vod.vimeocdn.com/a/master.m3u8")`),
 };

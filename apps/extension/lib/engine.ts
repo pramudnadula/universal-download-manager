@@ -20,13 +20,13 @@ const EVENTS = ["loadstart", "emptied", "loadedmetadata", "durationchange", "pla
 const isList = (i: Item) => i.role === "hls" || i.role === "dash";
 
 /** Shadow roots hide players. Extensions may also look into closed ones. */
-function shadowOf(e: Element): ShadowRoot | null {
+export function shadowOf(e: Element): ShadowRoot | null {
   if (e.shadowRoot || !e.localName.includes("-")) return e.shadowRoot;
   const api = (globalThis as { chrome?: { dom?: { openOrClosedShadowRoot?: (e: Element) => ShadowRoot | null } } }).chrome?.dom;
   try { return api?.openOrClosedShadowRoot?.(e) ?? (e as { openOrClosedShadowRoot?: ShadowRoot | null }).openOrClosedShadowRoot ?? null; } catch { return null; }
 }
 /** Where a player gets its media: a link, a script, or nothing we can use. */
-function sourceOf(p: HTMLMediaElement): string {
+export function sourceOf(p: HTMLMediaElement): string {
   // A camera or a call is not a video of the page.
   if (p.srcObject) return p.srcObject instanceof MediaStream ? "" : "script:object";
   return p.currentSrc;

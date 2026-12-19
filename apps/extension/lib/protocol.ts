@@ -15,6 +15,8 @@ export interface Candidate {
 export interface SiteInfo {
   name: string; drm: boolean; message: string; title?: string; author?: string; seconds?: number; thumbnail?: string;
   official?: { label: string; url: string };
+  /** Missing in answers of an older app. */
+  link?: "video" | "post" | "other"; lookupText?: string; officialWay?: string;
 }
 /** One thing that the app can save, as the website describes it. */
 export interface Choice {
@@ -48,6 +50,8 @@ function parseSite(raw: unknown): SiteInfo | undefined {
     seconds: typeof r.seconds === "number" && r.seconds > 0 ? r.seconds : undefined,
     thumbnail: text(r.thumbnail)?.startsWith("data:image/") ? text(r.thumbnail) : undefined,
     official: label && url?.startsWith("https://") ? { label, url } : undefined,
+    link: r.link === "video" || r.link === "post" || r.link === "other" ? r.link : undefined,
+    lookupText: text(r.lookupText), officialWay: text(r.officialWay),
   };
 }
 

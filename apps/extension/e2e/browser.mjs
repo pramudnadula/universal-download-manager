@@ -16,9 +16,10 @@ export async function until(f, ms = 10_000) {
   }
 }
 
+/** Every address leads to the local website at `port`. Without it, the browser uses the internet. */
 export async function startBrowser(profile, port) {
   const p = spawn(browserPath, ["--headless=new", `--user-data-dir=${profile}`, "--use-mock-keychain", "--no-first-run", "--disable-background-networking", "--disable-component-update",
-    "--disable-sync", "--ignore-certificate-errors", `--host-resolver-rules=MAP * 127.0.0.1:${port}`, "--window-size=900,800", "--autoplay-policy=no-user-gesture-required",
+    "--disable-sync", ...(port ? ["--ignore-certificate-errors", `--host-resolver-rules=MAP * 127.0.0.1:${port}`] : []), "--window-size=900,800", "--autoplay-policy=no-user-gesture-required",
     "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding", "--disable-features=LocalNetworkAccessChecks,CalculateNativeWinOcclusion", "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank"], { stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"] });
   let last = 0, buffer = "";
   const waiting = new Map(), heard = new Set();

@@ -53,3 +53,4 @@ dialog form { display: grid; gap: 12px; } dialog p { margin: 0; }
 .who { min-width: 340px; align-self: center; }
 .settings fieldset:not(.row) { display: grid; justify-items: start; }
 .settings > form > label { width: 280px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; color: var(--muted); font-size: 13px; } .facts dd { margin: 0; }

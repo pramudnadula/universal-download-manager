@@ -11,7 +11,7 @@ import { refused, startSite } from "./site.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url)), ROOT = join(HERE, "../../..");
 const ID = "aooemjkbjabcelpecpheoplpogimnjgb", POPUP = `chrome-extension://${ID}/popup.html`;
-const only = process.argv[2];
+const websites = process.argv[2] === "--websites", only = websites ? undefined : process.argv[2];
 if (!browserPath) throw new Error("No browser was found. Set BROWSER to its path.");
 
 const work = mkdtempSync(join(tmpdir(), "udm-browser-test-")), media = join(HERE, ".media");
@@ -55,7 +55,7 @@ async function start(on) {
   writeFileSync(host, `#!/bin/sh\nexport UDM_DATA_DIR=${quote(app)} UDM_LOG=${quote(log)} UDM_HOST=${quote(join(ROOT, "target/debug/udm-host"))}\nexec ${quote(process.execPath)} ${quote(join(HERE, "host.mjs"))} "$@"\n`);
   chmodSync(host, 0o755);
   writeFileSync(join(profile, "NativeMessagingHosts/org.udm.host.json"), JSON.stringify({ name: "org.udm.host", description: "test", path: host, type: "stdio", allowed_origins: [`chrome-extension://${ID}/`] }));
-  const b = await startBrowser(profile, site.port);
+  const b = await startBrowser(profile, websites ? undefined : site.port);
   const { id } = await b.cdp("Extensions.loadUnpacked", { path: extension });
   if (id !== ID) throw new Error("the extension has another id");
   const popup = await b.open(POPUP);
@@ -355,8 +355,8 @@ async function popups(b, where) {
     ["site.test/direct", "Media found", ["v.mp4"]], ["site.test/hls", "Media found", ["master.m3u8"]], ["site.test/dash", "Media found", ["manifest.mpd"]],
     ["site.test/formats", "Media found", ["v.webm", "v.mp4"]], ["site.test/two-unclear", "cannot tell which stream", ["master.m3u8", "master.m3u8"]],
     ["site.test/drm", "Protected by DRM", []], ["site.test/pieces", "in pieces", []], ["site.test/text", "No download found", []],
-    ["site.test/known-media", "X: download not allowed", []], ["site.test/blog", "Vimeo: download not allowed", []],
-    ["www.youtube.com/watch", "YouTube: download not allowed", []], ["www.netflix.com/watch", "Protected by DRM", []],
+    ["site.test/known-media", "X: download not allowed", []], ["site.test/blog", "A Vimeo player is inside this page.", []],
+    ["www.youtube.com/watch", "YouTube: no video found here", []], ["www.dailymotion.com/framed", "A Dailymotion player is inside this page.", []], ["www.dailymotion.com/consent", "Dailymotion: no video found here", []], ["www.youtube.com/hls", "Found on this page", []], ["www.youtube.com/drm", "Not possible. The video is protected by DRM.", []], ["www.netflix.com/watch", "Protected by DRM", []],
     ["site.test/outer", where === "on" ? "Media found" : "another site", where === "on" ? ["master.m3u8"] : []],
   ];
   for (const [url, state, names] of LIST) await test(`popup (${where}) ${url}`, async () => {
@@ -370,6 +370,36 @@ async function popups(b, where) {
     } finally { await page.close(); }
   });
 }
+
+/** Opens one public page of each real website, without an account, and prints
+ *  what the extension says. Pages change, so people read the result. Vimeo, X
+ *  and Reddit turn away hidden browsers, so look at those yourself. */
+async function realWebsites() {
+  const PAGES = process.argv.length > 3 ? process.argv.slice(3) : ["https://www.youtube.com/watch?v=aqz-KE-bpKQ", "https://www.youtube.com/",
+    "https://www.dailymotion.com/video/x84sh87", "https://www.facebook.com/watch/?v=10153231379946729", "https://www.instagram.com/p/fA9uwTtkSN/",
+    "https://www.tiktok.com/@scout2015/video/6718335390845095173", "https://www.twitch.tv/twitch", "https://www.netflix.com/title/80057281"];
+  const b = await start(false), pages = await Promise.all(PAGES.map((u) => b.open(u)));
+  await until(async () => (await Promise.all(pages.map((p) => p.run(`[...document.querySelectorAll("video")].some((v) => v.readyState > 1)`).catch(() => false)))).every(Boolean), 20_000);
+  for (const [i, page] of pages.entries()) {
+    console.log(`\n${PAGES[i]}`);
+    try {
+      await b.cdp("Target.activateTarget", { targetId: page.targetId });
+      const url = await page.run("location.href"), [tab] = await b.targets((t) => t.type === "tab" && t.url === url);
+      if (url !== PAGES[i]) console.log(`  now at ${url}`);
+      await b.cdp("Extensions.triggerAction", { id: ID, targetId: tab.targetId });
+      const t = await must("the popup", async () => (await b.targets((t) => t.url === POPUP && t.type !== "tab" && t.targetId !== b.popup.targetId))[0]), p = await b.attach(t.targetId);
+      await until(() => p.run(`document.getElementById("state").textContent.startsWith("Connected")`));
+      await p.run(`document.getElementById("find").click()`);
+      await until(() => p.run(`!document.getElementById("find").disabled && !document.getElementById("panel").hidden`), 20_000);
+      console.log((await p.run(`document.getElementById("panel").innerText`)).replace(/^/gm, "  "));
+      console.log(`  (players: ${await page.run(`JSON.stringify([...document.querySelectorAll("video")].map((v) => { const r = v.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), v.currentSrc.slice(0, 30), v.readyState, v.mediaKeys !== null]; }))`)})`);
+      await picture(page, `real-${i}`); await picture(p, `real-${i}-popup`);
+      await p.close();
+    } catch (e) { console.log(`  could not be checked: ${e.message}`); }
+  }
+  await b.stop(); site.stop(); process.exit(0);
+}
+if (websites) await realWebsites();
 
 const [on, off] = await Promise.all([start(true), start(false)]);
 try {
