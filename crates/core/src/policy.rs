@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use url::{Host, Url};
 
-pub const POLICY_VERSION: u32 = 2;
+pub const POLICY_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -17,6 +17,7 @@ pub enum Reason {
     LiveStream,
     LoginOrPaywall,
     SiteNotPermitted,
+    SiteNotAuthorised,
     PrivateAddress,
     ExpiredLink,
     UnsupportedFormat,
@@ -32,6 +33,7 @@ impl Reason {
             Reason::LiveStream => "live_stream",
             Reason::LoginOrPaywall => "login_or_paywall",
             Reason::SiteNotPermitted => "site_not_permitted",
+            Reason::SiteNotAuthorised => "site_not_authorised",
             Reason::PrivateAddress => "private_address",
             Reason::ExpiredLink => "expired_link",
             Reason::UnsupportedFormat => "unsupported_format",
@@ -52,6 +54,7 @@ impl Reason {
             Reason::LiveStream => "This is a live stream. Only finished, on-demand media is supported.",
             Reason::LoginOrPaywall => "The site requires you to sign in or pay before this file can be downloaded.",
             Reason::SiteNotPermitted => "You have blocked downloads from this site.",
+            Reason::SiteNotAuthorised => "This website does not let other apps save its videos.",
             Reason::PrivateAddress => {
                 "This address is on your own computer or local network. Continue only if you trust it."
             }
@@ -123,6 +126,9 @@ pub struct Candidate {
     pub page_origin: Option<String>,
     #[serde(default)]
     pub suggested_name: Option<String>,
+    /// The video's title on the page, used to name the file.
+    #[serde(default)]
+    pub title: Option<String>,
     /// The page asked the browser for DRM playback.
     #[serde(default)]
     pub encrypted_media_seen: bool,
@@ -134,6 +140,9 @@ pub struct PolicyContext {
     pub private_address_confirmed: bool,
     /// Hosts the user has blocked. Subdomains are blocked too.
     pub blocked_hosts: Vec<String>,
+    /// Set when a website is known not to allow this download, with the
+    /// explanation for the user.
+    pub not_authorised: Option<String>,
 }
 
 /// Proof that a candidate passed the policy. Its fields are private on purpose.
@@ -143,6 +152,7 @@ pub struct ApprovedJob {
     url: Url,
     kind: DownloadKind,
     allow_private: bool,
+    referer: Option<String>,
 }
 
 impl ApprovedJob {
@@ -158,6 +168,10 @@ impl ApprovedJob {
     pub fn allow_private(&self) -> bool {
         self.allow_private
     }
+    /// The website the media was found on, without the page's address.
+    pub fn referer(&self) -> Option<&str> {
+        self.referer.as_deref()
+    }
 }
 
 pub fn evaluate(c: &Candidate, ctx: &PolicyContext) -> Verdict {
@@ -166,7 +180,39 @@ pub fn evaluate(c: &Candidate, ctx: &PolicyContext) -> Verdict {
 
 pub fn approve(id: DownloadId, c: &Candidate, ctx: &PolicyContext) -> Result<ApprovedJob, Verdict> {
     let url = check(c, ctx)?;
-    Ok(ApprovedJob { id, url, kind: c.kind, allow_private: ctx.private_address_confirmed })
+    let referer = referer(c.page_origin.as_deref(), &url);
+    Ok(ApprovedJob { id, url, kind: c.kind, allow_private: ctx.private_address_confirmed, referer })
+}
+
+/// What a browser sends by default to another website: scheme and host only,
+/// and nothing from a secure page to an insecure address.
+fn referer(page: Option<&str>, url: &Url) -> Option<String> {
+    let page = Url::parse(page?).ok().filter(|p| matches!(p.scheme(), "http" | "https") && p.host().is_some())?;
+    (page.scheme() == "http" || url.scheme() == "https").then(|| format!("{}/", page.origin().ascii_serialization()))
+}
+
+/// Parts of a link that only prove access for a while. The browser extension
+/// uses the same list.
+const SIGNING: [&str; 10] =
+    ["expire", "expires", "exp", "signature", "sig", "policy", "key-pair-id", "hdnts", "hdnea", "hmac"];
+
+/// The same media keeps its key when the website only renews its link.
+pub fn media_key(url: &str) -> String {
+    let Ok(mut u) = Url::parse(url) else { return url.into() };
+    u.set_fragment(None);
+    let keep: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| {
+            let k = k.to_ascii_lowercase();
+            !SIGNING.contains(&k.as_str()) && !k.starts_with("x-amz-") && !k.starts_with("x-goog-")
+        })
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    u.set_query(None);
+    if !keep.is_empty() {
+        u.query_pairs_mut().extend_pairs(keep);
+    }
+    u.into()
 }
 
 fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
@@ -194,6 +240,9 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
     if c.encrypted_media_seen && (c.kind != DownloadKind::File || looks_like_media(&url)) {
         return Err(Verdict::drm(Protection::Unknown));
     }
+    if let Some(message) = &ctx.not_authorised {
+        return Err(Verdict { message: message.clone(), ..Verdict::refused(Reason::SiteNotAuthorised) });
+    }
     if is_private_host(&url) && !ctx.private_address_confirmed {
         return Err(Verdict::confirm(Reason::PrivateAddress));
     }
@@ -205,7 +254,7 @@ fn check(c: &Candidate, ctx: &PolicyContext) -> Result<Url, Verdict> {
 /// from any other site is still checked before it is downloaded.
 const DRM_SERVICES: [&str; 3] = ["netflix.com", "primevideo.com", "disneyplus.com"];
 
-fn looks_like_media(url: &Url) -> bool {
+pub fn looks_like_media(url: &Url) -> bool {
     const MEDIA: [&str; 14] =
         ["mp4", "m4v", "m4s", "m4a", "webm", "mkv", "mov", "ts", "mp3", "aac", "ogg", "flac", "m3u8", "mpd"];
     url.path().rsplit_once('.').is_some_and(|(_, ext)| MEDIA.contains(&ext.to_ascii_lowercase().as_str()))
@@ -278,6 +327,7 @@ mod tests {
             kind: DownloadKind::File,
             page_origin: None,
             suggested_name: None,
+            title: None,
             encrypted_media_seen: false,
         }
     }
@@ -357,5 +407,25 @@ mod tests {
         assert_eq!(evaluate(&file("https://cdn.example.com/a"), &ctx).reason, Reason::SiteNotPermitted);
         assert_eq!(evaluate(&file("https://example.com./a"), &ctx).reason, Reason::SiteNotPermitted);
         assert!(evaluate(&file("https://notexample.com/a"), &ctx).is_allowed());
+    }
+
+    #[test]
+    fn a_website_learns_only_the_page_s_origin() {
+        let job = |page: Option<&str>, url: &str| {
+            let c = Candidate { page_origin: page.map(Into::into), ..file(url) };
+            approve(DownloadId::new(), &c, &PolicyContext::default()).unwrap().referer().map(String::from)
+        };
+        assert_eq!(job(Some("https://a.b/private?user=me"), "https://c.d/v.mp4").as_deref(), Some("https://a.b/"));
+        assert_eq!(job(Some("https://a.b"), "http://c.d/v.mp4"), None);
+        assert_eq!(job(Some("file:///home/me"), "https://c.d/v.mp4"), None);
+        assert_eq!(job(None, "https://c.d/v.mp4"), None);
+    }
+
+    #[test]
+    fn a_renewed_link_is_the_same_media() {
+        let same = |a: &str, b: &str| media_key(a) == media_key(b);
+        assert!(same("https://a.b/v?id=1&Expires=1&Signature=x", "https://a.b/v?id=1&Expires=2&Signature=y#t"));
+        assert!(same("https://a.b/v?X-Amz-Date=1", "https://a.b/v"));
+        assert!(!same("https://a.b/v?id=1", "https://a.b/v?id=2") && !same("https://a.b/v", "https://c.b/v"));
     }
 }

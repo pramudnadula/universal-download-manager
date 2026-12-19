@@ -11,7 +11,23 @@ export interface Download {
 }
 export interface Progress { id: string; received: number; total: number | null; bytesPerSecond: number }
 export interface Verdict { decision: "allowed" | "needs_confirmation" | "refused"; reason: string; message: string }
-export type Added = { result: "accepted"; id: string } | { result: "not_allowed"; verdict: Verdict };
+export type Added = { result: "accepted"; id: string } | { result: "not_allowed"; verdict: Verdict }
+  | { result: "duplicate"; id: string; name: string; finished: boolean };
+export interface SiteInfo {
+  site: string; name: string; drm: boolean; message: string; title: string | null; author: string | null; seconds: number | null;
+  thumbnail: string | null; official: { label: string; url: string } | null;
+  lookupText: string; officialWay: string | null;
+}
+/** One thing that a stream offers. */
+export interface Choice {
+  id: string; height: number | null; fps: number | null; format: string; codec: string | null; size: number | null; exact: boolean;
+  language: string | null; name: string | null;
+}
+export type Options =
+  | { result: "found"; videos: Choice[]; sounds: Choice[]; subtitles: Choice[]; seconds: number | null; ffmpegMissing: boolean }
+  | { result: "not_allowed"; verdict: Verdict };
+/** Sound without a video means: only the sound. */
+export interface Pick { video?: string; sound?: string; subtitle?: string }
 export interface Settings {
   maxActive: number; connections: number; speedLimitBps: number; blockedHosts: string[]; verifyLibrary: boolean; maxHeight: number | null;
 }
@@ -41,11 +57,16 @@ export type AppEvent =
   | { type: "progress"; data: Progress[] };
 export interface AddOptions {
   destinationId?: number | null; name?: string | null; privateAddressConfirmed?: boolean; startPaused?: boolean; scheduleId?: number | null;
+  pick?: Pick | null; allowDuplicate?: boolean;
 }
 
 export const api = {
   list: () => invoke<Download[]>("list_downloads"),
   add: (url: string, options: AddOptions) => invoke<Added>("add_download", { candidate: { url, kind: "file" }, options }),
+  describeSite: (url: string) => invoke<SiteInfo | null>("describe_site", { url }),
+  openOfficial: (site: string) => invoke<void>("open_official", { site }),
+  options: (url: string, privateConfirmed: boolean) =>
+    invoke<Options>("list_options", { candidate: { url, kind: "file" }, privateConfirmed }),
   pause: (id: string) => invoke<void>("pause_download", { id }),
   resume: (id: string) => invoke<void>("resume_download", { id }),
   cancel: (id: string) => invoke<void>("cancel_download", { id }),

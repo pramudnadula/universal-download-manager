@@ -19,4 +19,5 @@ udm-assist = { path = "../../../crates/assist" }
 udm-core = { path = "../../../crates/core" }
 udm-engine = { path = "../../../crates/engine" }
 udm-link = { path = "../../../crates/link" }
+udm-sites = { path = "../../../crates/sites" }
 udm-service = { path = "../../../crates/service" }

@@ -4683,6 +4683,7 @@ dependencies = [
  "udm-engine",
  "udm-link",
  "udm-service",
+ "udm-sites",
 ]
 
 [[package]]
@@ -4726,6 +4727,7 @@ version = "0.1.1"
 dependencies = [
  "m3u8-rs",
  "quick-xml 0.41.0",
+ "serde",
  "thiserror 2.0.21",
  "udm-core",
  "url",
@@ -4748,6 +4750,7 @@ dependencies = [
 name = "udm-service"
 version = "0.1.1"
 dependencies = [
+ "base64 0.23.1",
  "chrono",
  "futures-util",
  "serde",
@@ -4761,8 +4764,18 @@ dependencies = [
  "udm-engine",
  "udm-media",
  "udm-rules",
+ "udm-sites",
  "udm-store",
  "udm-testserver",
+ "url",
+]
+
+[[package]]
+name = "udm-sites"
+version = "0.1.1"
+dependencies = [
+ "serde_json",
+ "udm-core",
  "url",
 ]
 

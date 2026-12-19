@@ -10,8 +10,13 @@
     <p id="state" role="status">Connecting to the app</p>
     <p id="last" hidden></p>
     <button id="find">Find media on this page</button>
+    <section id="panel" aria-label="This page" hidden></section>
     <p id="note" role="status"></p>
     <ul id="links"></ul>
+    <div id="jobs"></div>
+    <label><input type="checkbox" id="button" /> <span>Show a download button on videos
+      <small>Lets the extension look for media on every page you open. The app checks the links of videos you can see, so the button appears only when it can save them. Nothing is saved until you choose it.</small></span></label>
+    <p id="button-note" role="status"></p>
     <label><input type="checkbox" id="capture" /> Offer browser downloads of 1 MB or more to the app</label>
     <script type="module" src="./main.ts"></script>
   </body>

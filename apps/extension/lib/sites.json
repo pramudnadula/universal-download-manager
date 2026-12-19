@@ -1,0 +1,14 @@
+[
+  {"name": "YouTube", "drm": false, "hosts": ["youtube.com", "youtu.be", "youtube-nocookie.com"], "media": ["googlevideo.com"]},
+  {"name": "Dailymotion", "drm": false, "hosts": ["dailymotion.com", "dai.ly"], "media": ["dmcdn.net"]},
+  {"name": "Vimeo", "drm": false, "hosts": ["vimeo.com"], "media": ["vimeocdn.com"]},
+  {"name": "Facebook", "drm": false, "hosts": ["facebook.com", "fb.watch"], "media": ["fbcdn.net"]},
+  {"name": "Instagram", "drm": false, "hosts": ["instagram.com"], "media": ["cdninstagram.com"]},
+  {"name": "TikTok", "drm": false, "hosts": ["tiktok.com"], "media": ["tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com"]},
+  {"name": "X", "drm": false, "hosts": ["x.com", "twitter.com"], "media": ["video.twimg.com"]},
+  {"name": "Twitch", "drm": false, "hosts": ["twitch.tv"], "media": ["ttvnw.net", "twitchcdn.net"]},
+  {"name": "Reddit", "drm": false, "hosts": ["reddit.com", "redd.it"], "media": []},
+  {"name": "Netflix", "drm": true, "hosts": ["netflix.com"], "media": []},
+  {"name": "Prime Video", "drm": true, "hosts": ["primevideo.com"], "media": []},
+  {"name": "Disney+", "drm": true, "hosts": ["disneyplus.com"], "media": []}
+]

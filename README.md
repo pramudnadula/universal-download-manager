@@ -14,12 +14,20 @@ and what is missing.
 - Saves unprotected HLS and DASH video streams.
 - Finds media on a page and takes links from your browser, after you allow the
   extension in the app.
+- Can show a download button on videos, if you turn it on in the extension.
+- Lets you choose quality, sound track, only the sound, and subtitles, when a
+  stream offers them.
+- Explains why a video from YouTube, Vimeo, Facebook and similar sites cannot be
+  saved, and links to the official way where there is one.
 - Shows everything you downloaded in a searchable library.
 - Can explain failed downloads with an optional assistant. It is off until you
   turn it on, and sends only the kinds of data you allow.
 
 It does not download DRM-protected, encrypted or live streams, so it does not
-work with Netflix, Prime Video or Disney+. It contains no decryption code.
+work with Netflix, Prime Video or Disney+. It does not download from YouTube
+or other large video sites either, because they do not allow it or we could not
+confirm that they do.
+[Website support](docs/website-support.md) explains each one. It contains no decryption code.
 Download only files that you are allowed to.
 
 ## Download
@@ -54,6 +62,20 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 4. In the app's settings, choose **Connect** next to your browser.
 5. Click the extension's icon, then allow it when the app asks.
 
+**Download button on videos (optional):** click the extension's icon and turn on
+**Show a download button on videos**. Your browser asks you to let the extension
+read the websites you visit. The extension uses this to notice videos and the
+type and size of media files. It keeps these links in the browser's memory until
+you close the tab, never on disk, and not for private windows.
+
+The button appears only when the app can save the video. To know that, the
+extension sends the media links of videos you can see, and the website's name, to
+the app on your computer. The app then reads the stream's lists or the file's
+details from the server that holds the video. This happens before you click, but
+nothing is saved. When you choose a download, the extension also sends the title.
+If the page later loads a newer link to the same video, it sends that too, so an
+expired download can continue. Turning the option off removes the permission.
+
 ## Build it yourself
 
 You need Rust, Node.js 22 and the
@@ -77,6 +99,7 @@ holds only the source.
 cargo test --workspace
 npm --prefix apps/desktop test
 npm --prefix apps/extension test
+npm --prefix apps/extension run test:browser   # on a Mac, with Chrome and FFmpeg
 ```
 
 Without FFmpeg, the test for joining sound and video only checks the message.
@@ -90,6 +113,7 @@ Without FFmpeg, the test for joining sound and video only checks the message.
 | `crates/core` | Shared types, download policy, safe file names |
 | `crates/engine` | HTTP download engine |
 | `crates/media` | Readers for clear HLS and DASH, and protection checks |
+| `crates/sites` | One module for each known website |
 | `crates/store` | SQLite storage |
 | `crates/service` | Queue, schedules, categories, library |
 | `crates/link` | Connection between the extension and the app |

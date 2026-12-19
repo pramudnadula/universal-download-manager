@@ -7,6 +7,8 @@
 mod error;
 mod finish;
 mod http;
+#[cfg(feature = "test-site")]
+pub use http::test_site;
 mod limit;
 
 pub use error::EngineError;
@@ -15,7 +17,7 @@ pub use http::Meta;
 pub use limit::Limiter;
 
 use futures_util::StreamExt;
-use reqwest::{Client, Response, StatusCode, header};
+use reqwest::{Client, RequestBuilder, Response, StatusCode, header};
 use std::{
     collections::VecDeque,
     path::{Path, PathBuf},
@@ -113,9 +115,14 @@ impl HttpEngine {
         if job.allow_private() { self.any.clone() } else { self.public.clone() }
     }
 
+    /// A request that names the website the media was found on, if it is known.
+    fn get(&self, client: &Client, job: &ApprovedJob, url: &Url) -> RequestBuilder {
+        http::with_referer(client.get(url.clone()), job.referer())
+    }
+
     /// Asks the server about a file without downloading it.
     pub async fn check(&self, job: &ApprovedJob) -> Result<Meta, EngineError> {
-        Ok(http::probe(&self.client(job), job.url()).await?.0)
+        Ok(http::probe(self.get(&self.client(job), job, job.url()), job.url()).await?.0)
     }
 
     /// Fetches a small text document, such as a playlist, up to `max` bytes.
@@ -140,8 +147,14 @@ impl HttpEngine {
         }
     }
 
+    /// Reads a small document once, for someone who waits for the answer.
+    pub async fn peek(&self, job: &ApprovedJob, url: &Url, max: usize) -> Result<(Url, Vec<u8>), EngineError> {
+        guard(job, url)?;
+        self.try_small(job, url, max).await
+    }
+
     async fn try_small(&self, job: &ApprovedJob, url: &Url, max: usize) -> Result<(Url, Vec<u8>), EngineError> {
-        let r = self.client(job).get(url.clone()).send().await?;
+        let r = self.get(&self.client(job), job, url).send().await?;
         http::check_status(&r)?;
         let from = r.url().clone();
         let mut body = Vec::new();
@@ -199,7 +212,7 @@ impl HttpEngine {
         received: &(dyn Fn(i64) + Send + Sync),
         count: &mut u64,
     ) -> Result<(), EngineError> {
-        let mut b = self.client(job).get(url.clone()).header(header::ACCEPT_ENCODING, "identity");
+        let mut b = self.get(&self.client(job), job, url).header(header::ACCEPT_ENCODING, "identity");
         if let Some((from, len)) = range {
             let last = from.checked_add(len).and_then(|e| e.checked_sub(1)).ok_or(EngineError::BadRange)?;
             b = b.header(header::RANGE, format!("bytes={from}-{last}"));
@@ -295,7 +308,7 @@ impl HttpEngine {
         loop {
             let r = tokio::select! {
                 _ = req.stop.cancelled() => return Err(EngineError::Stopped),
-                r = http::probe(client, req.job.url()) => r,
+                r = http::probe(self.get(client, &req.job, req.job.url()), req.job.url()) => r,
             };
             if let Some(v) = self.settle(r, &mut tries, &req.stop).await? {
                 return Ok(v);
@@ -434,7 +447,7 @@ impl HttpEngine {
     }
 
     async fn ask(&self, s: &Shared, part: &Part, offset: u64) -> Result<Response, EngineError> {
-        let mut b = s.client.get(s.req.job.url().clone()).header(header::ACCEPT_ENCODING, "identity");
+        let mut b = self.get(&s.client, &s.req.job, s.req.job.url()).header(header::ACCEPT_ENCODING, "identity");
         if let (Some(v), Some(end)) = (&s.validator, part.end) {
             b = b.header(header::RANGE, format!("bytes={offset}-{end}")).header(header::IF_RANGE, v.value());
         }

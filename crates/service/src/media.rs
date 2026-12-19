@@ -17,10 +17,10 @@ use udm_core::{
     policy::{ApprovedJob, Verdict},
 };
 use udm_engine::EngineError;
-use udm_media::{Container, Plan, Refusal, Segment, Track, boxes, dash, hls};
+use udm_media::{Container, Pick, Plan, Refusal, Segment, Track, boxes, dash, hls, vtt};
 use udm_store::Download;
 
-const MAX_PLAYLIST: usize = 20 << 20;
+pub(crate) const MAX_PLAYLIST: usize = 20 << 20;
 /// How much of one segment is checked for encryption marks.
 const CHECK_BYTES: u64 = 16 << 20;
 
@@ -83,16 +83,22 @@ impl Service {
         stop: &CancellationToken,
         counter: &Counter,
     ) -> Result<PathBuf> {
-        let plan = self.plan(job, stop).await?;
-        let ffmpeg = match plan.audio {
-            Some(_) => Some(find_ffmpeg().ok_or(ServiceError::FfmpegMissing)?),
-            None => None,
+        let pick = self.pick(job)?;
+        let plan = self.plan(job, &pick, stop).await?;
+        let alone = pick.sound_only() && plan.audio.is_none();
+        // Sound in a transport stream is put into an ordinary sound file.
+        let convert = alone && plan.main.container == Container::Ts;
+        let ffmpeg = match plan.audio.is_some() || convert {
+            true => Some(find_ffmpeg().ok_or(ServiceError::FfmpegMissing)?),
+            // WebM from pieces plays, but does not say how long it is. FFmpeg
+            // adds that if it is there.
+            false if plan.main.container == Container::WebM && plan.main.segments.len() > 1 => find_ffmpeg(),
+            false => None,
         };
         let ext = match &plan.audio {
+            None if alone && matches!(plan.main.container, Container::Mp4 | Container::Ts) => "m4a",
             None => extension(&plan.main),
-            // FFmpeg writes a new file. WebM holds only WebM tracks.
-            Some(a) if matches!((plan.main.container, a.container), (Container::WebM, Container::WebM)) => "webm",
-            Some(_) => "mp4",
+            Some(a) => joined_format(plan.main.container, a.container),
         };
         self.store().set_name(d.id, &video_name(&d.name, ext))?;
         self.changed(d.id);
@@ -112,6 +118,9 @@ impl Service {
             let (path, segment) = &all[0];
             self.segment(job, segment, path, stop, counter).await?;
             check(path, t.container)?;
+        }
+        if let Some(t) = &plan.subtitle {
+            self.subtitle(d, job, t, stop).await?;
         }
         let work: Vec<_> = tracks
             .iter()
@@ -167,10 +176,32 @@ impl Service {
             joined.push(to);
         }
         if let Some(ffmpeg) = ffmpeg {
-            merge(&ffmpeg, &joined[0], &joined[1], &out, ext, stop).await?;
+            merge(&ffmpeg, &joined, &out, ext, stop).await?;
         }
         tokio::fs::remove_dir_all(&dir).await.map_err(EngineError::from)?;
         Ok(out)
+    }
+
+    /// Saves the subtitles beside the video's unfinished file.
+    async fn subtitle(&self, d: &Download, job: &ApprovedJob, t: &Track, stop: &CancellationToken) -> Result<()> {
+        let to = subtitle_file(d);
+        if to.exists() {
+            return Ok(());
+        }
+        let all = t.segments.iter().map(|s| async move {
+            let (_, text) = self.0.engine.fetch_small(job, &s.url, MAX_PLAYLIST, stop).await?;
+            Ok::<_, ServiceError>(String::from_utf8_lossy(&text).into_owned())
+        });
+        let mut all = stream::iter(all.collect::<Vec<_>>()).buffered(4);
+        let mut pieces = vec![];
+        while let Some(p) = all.next().await {
+            pieces.push(p?);
+        }
+        let text =
+            vtt::join(&pieces).ok_or_else(|| ServiceError::Invalid("the subtitles have an unknown format".into()))?;
+        let temp = to.with_extension("new");
+        tokio::fs::write(&temp, text).await.map_err(EngineError::from)?;
+        Ok(tokio::fs::rename(&temp, &to).await.map_err(EngineError::from)?)
     }
 
     async fn segment(
@@ -190,28 +221,47 @@ impl Service {
         Ok(self.0.engine.fetch_segment(job, &s.url, s.range, to, stop, &count).await?)
     }
 
-    async fn plan(&self, job: &ApprovedJob, stop: &CancellationToken) -> Result<Plan> {
-        let max = self.settings().max_height;
+    pub(crate) async fn heights(&self, job: &ApprovedJob) -> Result<Vec<u64>> {
+        let (base, text) = self.0.engine.peek(job, job.url(), MAX_PLAYLIST).await?;
+        Ok(match job.kind() {
+            DownloadKind::Dash => dash::heights(&text, &base)?,
+            _ => hls::heights(&text, &base)?,
+        })
+    }
+
+    fn pick(&self, job: &ApprovedJob) -> Result<Pick> {
+        let store = self.store();
+        let mut pick: Pick = store.setting(&format!("pick.{}", job.id()))?.unwrap_or_default();
+        pick.max_height = pick.max_height.or(store.setting(&format!("height.{}", job.id()))?);
+        drop(store);
+        pick.max_height = pick.max_height.or(self.settings().max_height);
+        Ok(pick)
+    }
+
+    async fn plan(&self, job: &ApprovedJob, pick: &Pick, stop: &CancellationToken) -> Result<Plan> {
         let (base, text) = self.0.engine.fetch_small(job, job.url(), MAX_PLAYLIST, stop).await?;
         if job.kind() == DownloadKind::Dash {
-            return Ok(dash::read(&text, &base, max)?);
+            return Ok(dash::read(&text, &base, pick)?);
         }
-        match hls::read(&text, &base, max)? {
-            hls::Hls::Media(main) => Ok(Plan { main, audio: None }),
-            hls::Hls::Choice { main, audio } => {
+        match hls::read(&text, &base, pick)? {
+            hls::Hls::Media(main) => Ok(Plan { main, audio: None, subtitle: None }),
+            hls::Hls::Choice { main, audio, subtitle } => {
                 let main = self.playlist(job, &main, stop).await?;
-                let audio = match audio {
-                    Some(a) => Some(self.playlist(job, &a, stop).await?),
-                    None => None,
-                };
-                Ok(Plan { main, audio })
+                let mut more = [None, None];
+                for (to, url) in more.iter_mut().zip([audio, subtitle]) {
+                    if let Some(url) = url {
+                        *to = Some(self.playlist(job, &url, stop).await?);
+                    }
+                }
+                let [audio, subtitle] = more;
+                Ok(Plan { main, audio, subtitle })
             }
         }
     }
 
     async fn playlist(&self, job: &ApprovedJob, url: &url::Url, stop: &CancellationToken) -> Result<Track> {
         let (base, text) = self.0.engine.fetch_small(job, url, MAX_PLAYLIST, stop).await?;
-        match hls::read(&text, &base, None)? {
+        match hls::read(&text, &base, &Pick::default())? {
             hls::Hls::Media(t) => Ok(t),
             hls::Hls::Choice { .. } => {
                 Err(Refusal { reason: udm_core::policy::Reason::UnrecognisedManifest, protection: None }.into())
@@ -272,11 +322,26 @@ fn join(from: &[PathBuf], to: &Path) -> io::Result<()> {
     out.get_ref().sync_all()
 }
 
-fn extension(t: &Track) -> &'static str {
-    match t.container {
+/// The ending of a file with separate sound and video joined. FFmpeg writes a
+/// new file, and WebM holds only WebM tracks.
+pub(crate) fn joined_format(video: Container, sound: Container) -> &'static str {
+    if (video, sound) == (Container::WebM, Container::WebM) { "webm" } else { "mp4" }
+}
+pub(crate) fn container_format(c: Container) -> &'static str {
+    match c {
         Container::Mp4 => "mp4",
         Container::Ts => "ts",
         Container::WebM => "webm",
+        Container::Audio => "aac",
+    }
+}
+/// Subtitles wait here until the video is complete.
+pub(crate) fn subtitle_file(d: &Download) -> PathBuf {
+    d.folder.join(format!(".{}.vtt", d.id))
+}
+
+pub(crate) fn extension(t: &Track) -> &'static str {
+    match t.container {
         Container::Audio => {
             let path = t.segments[0].url.path().to_ascii_lowercase();
             if path.ends_with(".mp3") {
@@ -287,10 +352,11 @@ fn extension(t: &Track) -> &'static str {
                 "aac"
             }
         }
+        c => container_format(c),
     }
 }
 
-fn find_ffmpeg() -> Option<PathBuf> {
+pub(crate) fn find_ffmpeg() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("UDM_FFMPEG") {
         return Some(PathBuf::from(p)).filter(|p| p.is_file());
     }
@@ -305,27 +371,25 @@ fn find_ffmpeg() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Copies both tracks into one file without changing their quality. FFmpeg can
+/// Copies the tracks into one file without changing their quality. FFmpeg can
 /// read only local files here, so it never opens a network connection.
-async fn merge(
-    ffmpeg: &Path,
-    video: &Path,
-    audio: &Path,
-    out: &Path,
-    ext: &str,
-    stop: &CancellationToken,
-) -> Result<()> {
+async fn merge(ffmpeg: &Path, tracks: &[PathBuf], out: &Path, ext: &str, stop: &CancellationToken) -> Result<()> {
     let local = |p: &Path| format!("file:{}", p.display());
     let mut c = tokio::process::Command::new(ffmpeg);
     c.args(["-nostdin", "-v", "error", "-y"]);
-    for input in [video, audio] {
+    for input in tracks {
         c.args(["-protocol_whitelist", "file", "-i"]).arg(local(input));
     }
     let format = match ext {
         "webm" => "webm",
         _ => "mp4",
     };
-    c.args(["-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-f", format]).arg(local(out));
+    if tracks.len() > 1 {
+        c.args(["-map", "0:v:0", "-map", "1:a:0"]);
+    } else {
+        c.args(["-map", if ext == "m4a" { "0:a:0" } else { "0" }]);
+    }
+    c.args(["-c", "copy", "-f", format]).arg(local(out));
     c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).kill_on_drop(true);
     #[cfg(windows)]
     c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no black window appears

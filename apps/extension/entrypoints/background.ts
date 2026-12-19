@@ -1,7 +1,10 @@
 import { browser } from "wxt/browser";
-import { propose } from "../lib/app";
+import { options, progress, propose, takeOver as hand } from "../lib/app";
+import { sync } from "../lib/button";
 import { scan } from "../lib/page";
-import { candidate, describe, isWebLink, mayTakeOver, type Reply } from "../lib/protocol";
+import { forget, forgetAll, known, ofDocument, watchResponses } from "../lib/register";
+import { remember } from "../lib/sent";
+import { candidate, cleanTitle, describe, isWebLink, kindFor, mayTakeOver, parseAsk, type Reply } from "../lib/protocol";
 
 const MENU = "send-to-app";
 
@@ -18,7 +21,7 @@ async function takeOver(d: Browser.downloads.DownloadItem) {
   // Pause first, so the file cannot finish in the browser and arrive twice.
   try { await browser.downloads.pause(d.id); } catch { return; }
   const url = d.finalUrl || d.url;
-  const r = await propose(candidate(url, d.referrer, false), d.totalBytes > 0 ? { totalBytes: d.totalBytes } : {});
+  const r = await hand(candidate(url, d.referrer, false), d.totalBytes > 0 ? d.totalBytes : undefined);
   if (r.type === "accepted") {
     await browser.downloads.cancel(d.id);
     await browser.downloads.erase({ id: d.id });
@@ -35,6 +38,8 @@ function watchDownloads() {
 
 export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
+    // An update removes the scripts that were registered before.
+    void sync();
     browser.contextMenus.removeAll().then(() => browser.contextMenus.create({
       id: MENU, title: "Download with Universal Download Manager", contexts: ["link", "image", "video", "audio"],
     }));
@@ -50,8 +55,40 @@ export default defineBackground(() => {
     if (tab?.id !== undefined) {
       try { encrypted = (await scan(tab.id)).encrypted; } catch { /* Some browser pages cannot be read. */ }
     }
-    await report(await propose(candidate(url, info.pageUrl, encrypted)));
+    // A link may lead to anything, so only a video or sound takes the page's title.
+    const media = info.mediaType === "video" || info.mediaType === "audio";
+    const r = await propose(candidate(url, info.pageUrl, encrypted, undefined, media ? tab?.title : undefined));
+    if (r.type === "accepted") await remember(r.id, url);
+    await report(r);
+  });
+  // The download button inside pages cannot reach the app by itself.
+  browser.runtime.onMessage.addListener((raw: unknown, sender, respond: (r: unknown) => void) => {
+    const tab = sender.id === browser.runtime.id ? sender.tab : undefined, ask = tab?.id === undefined ? undefined : parseAsk(raw);
+    if (!ask) return;
+    const answer = async (): Promise<unknown> => {
+      const id = tab!.id!;
+      if (ask.type === "known") return ofDocument(id, sender.frameId ?? 0, (sender as { documentId?: string }).documentId, ask.start);
+      if (ask.type === "page") return { title: cleanTitle(tab!.title), site: isWebLink(tab!.url) ? new URL(tab!.url).hostname : undefined };
+      if (ask.type === "progress") return progress(ask.id);
+      const kind = kindFor(ask.url, await known(id, ask.url));
+      if (!kind) return { type: "error", code: "reload_page" } satisfies Reply;
+      // This question comes before the user chose anything, so it has no title.
+      if (ask.type === "options") return options(candidate(ask.url, tab!.url, false, kind));
+      const c = candidate(ask.url, tab!.url, false, kind, ask.title ?? tab!.title);
+      const r = await propose(c, ask.pick, ask.again);
+      if (r.type === "accepted") await remember(r.id, ask.url);
+      return r;
+    };
+    void answer().then(respond, () => respond({ type: "error", code: "failed" }));
+    return true;
   });
   watchDownloads();
-  browser.permissions.onAdded.addListener(watchDownloads);
+  watchResponses();
+  browser.tabs.onRemoved.addListener(forget);
+  browser.permissions.onAdded.addListener(() => { watchDownloads(); watchResponses(); void sync(); });
+  browser.permissions.onRemoved.addListener(() => void sync());
+  browser.runtime.onStartup.addListener(() => void sync());
+  browser.storage.local.onChanged.addListener((c) => { if (!c.button) return;
+    if (c.button.newValue !== true) forgetAll();
+    void sync(); });
 });

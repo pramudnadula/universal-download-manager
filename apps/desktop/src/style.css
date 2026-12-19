@@ -29,7 +29,7 @@ textarea { width: 100%; resize: none; display: block; }
 .options { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; } label.check { flex-direction: row; align-items: center; padding: 6px 2px; }
 .note, .alert { display: flex; gap: 8px; align-items: center; margin: 8px 0 0; padding: 8px 12px; border: 1px solid currentColor; border-radius: 6px; color: var(--warn); }
-.note p { margin: 0; } .note.refused, .alert { color: var(--bad); } .alert { justify-content: space-between; margin: 0; }
+.note p { margin: 0; } .note img { width: 120px; border-radius: 4px; } .note.refused, .alert { color: var(--bad); } .alert { justify-content: space-between; margin: 0; }
 .list { flex: 1; overflow: auto; min-height: 0; border-top: 1px solid var(--line); margin: 0 -20px; padding: 0 20px; }
 .list ul { position: relative; margin: 0; padding: 0; list-style: none; } .list li { position: absolute; left: 0; right: 0; }
 .item { display: flex; gap: 12px; align-items: center; height: 100%; border-bottom: 1px solid var(--line); }
@@ -53,3 +53,4 @@ dialog form { display: grid; gap: 12px; } dialog p { margin: 0; }
 .who { min-width: 340px; align-self: center; }
 .settings fieldset:not(.row) { display: grid; justify-items: start; }
 .settings > form > label { width: 280px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 4px 0 0; color: var(--muted); font-size: 13px; } .facts dd { margin: 0; }

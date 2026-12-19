@@ -1,4 +1,6 @@
-use crate::{Container, MAX_SEGMENTS, Plan, Refusal, Segment, Track, join, protection_of, unrecognised};
+use crate::{
+    Container, Entry, MAX_SEGMENTS, Menu, Pick, Plan, Refusal, Segment, Track, best, join, protection_of, unrecognised,
+};
 use quick_xml::{Reader, events::Event};
 use std::collections::HashMap;
 use udm_core::policy::{Protection, Reason};
@@ -83,54 +85,147 @@ fn parse(text: &[u8]) -> Option<Node> {
     (stack.is_empty() && root.children.len() == 1).then(|| root.children.remove(0))
 }
 
-pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Plan, Refusal> {
-    let mpd = parse(text).filter(|n| n.name == "MPD").ok_or_else(unrecognised)?;
-    if let Some(p) = mpd.find_protection() {
-        return Err(Refusal::drm(p));
-    }
-    if mpd.attr("type").is_some_and(|t| t != "static") {
-        return Err(Refusal::new(Reason::LiveStream));
-    }
-    let periods: Vec<_> = mpd.all("Period").collect();
-    let [period] = periods[..] else { return Err(Refusal::new(Reason::UnsupportedFormat)) };
-    // Remote periods load other documents, which were not checked.
-    if period.attr("href").is_some() {
-        return Err(unrecognised());
-    }
-    let seconds = period.attr("duration").or(mpd.attr("mediaPresentationDuration")).and_then(duration);
-    let base = with_base(&with_base(base, &mpd)?, period)?;
+/// The video heights on offer. The document must pass the same checks as for a
+/// download.
+pub fn heights(text: &[u8], base: &Url) -> Result<Vec<u64>, Refusal> {
+    Ok(crate::sorted(menu(text, base)?.videos.iter().map(|v| v.height)))
+}
 
-    let mut best: HashMap<&str, (u64, u64, &Node, &Node)> = HashMap::new();
-    for set in period.all("AdaptationSet") {
-        for rep in set.all("Representation") {
+/// Everything the document offers, as far as the app can download it.
+pub fn menu(text: &[u8], base: &Url) -> Result<Menu, Refusal> {
+    Document::open(text, base)?.menu()
+}
+
+pub fn read(text: &[u8], base: &Url, pick: &Pick) -> Result<Plan, Refusal> {
+    let doc = Document::open(text, base)?;
+    let menu = doc.menu()?;
+    let find = |list: &[Entry], id: &Option<String>| list.iter().find(|e| Some(&e.id) == id.as_ref()).cloned();
+    let subtitle = find(&menu.subtitles, &pick.subtitle).and_then(|e| e.url).map(|url| Track {
+        init: None,
+        segments: vec![Segment { url, range: None }],
+        container: Container::Audio,
+        millis: None,
+    });
+    let sound = find(&menu.sounds, &pick.sound);
+    if let Some(s) = sound.as_ref().filter(|_| pick.sound_only()) {
+        return Ok(Plan { main: doc.track(&s.id)?, audio: None, subtitle });
+    }
+    let Some(video) = best(&menu.videos, pick) else {
+        let main = best(&menu.sounds, &Pick::default()).ok_or_else(unrecognised)?;
+        return Ok(Plan { main: doc.track(&main.id)?, audio: None, subtitle });
+    };
+    let sound = sound.map(|s| s.id).or_else(|| video.sound.clone());
+    Ok(Plan { main: doc.track(&video.id)?, audio: sound.map(|s| doc.track(&s)).transpose()?, subtitle })
+}
+
+/// A document that passed the checks for protection and live streams.
+struct Document {
+    period: Node,
+    base: Url,
+    seconds: Option<f64>,
+}
+impl Document {
+    fn open(text: &[u8], base: &Url) -> Result<Self, Refusal> {
+        let mut mpd = parse(text).filter(|n| n.name == "MPD").ok_or_else(unrecognised)?;
+        if let Some(p) = mpd.find_protection() {
+            return Err(Refusal::drm(p));
+        }
+        if mpd.attr("type").is_some_and(|t| t != "static") {
+            return Err(Refusal::new(Reason::LiveStream));
+        }
+        if mpd.all("Period").count() != 1 {
+            return Err(Refusal::new(Reason::UnsupportedFormat));
+        }
+        let base = with_base(base, &mpd)?;
+        let total = mpd.attr("mediaPresentationDuration").map(String::from);
+        let at = mpd.children.iter().position(|c| c.name == "Period").ok_or_else(unrecognised)?;
+        let period = mpd.children.swap_remove(at);
+        // Remote periods load other documents, which were not checked.
+        if period.attr("href").is_some() {
+            return Err(unrecognised());
+        }
+        let seconds = period.attr("duration").or(total.as_deref()).and_then(duration);
+        Ok(Self { base: with_base(&base, &period)?, period, seconds })
+    }
+
+    fn all(&self) -> impl Iterator<Item = (String, &Node, &Node)> {
+        self.period.all("AdaptationSet").enumerate().flat_map(|(i, set)| {
+            set.all("Representation").enumerate().map(move |(j, rep)| (format!("{i}.{j}"), set, rep))
+        })
+    }
+
+    fn menu(&self) -> Result<Menu, Refusal> {
+        let mut menu = Menu { millis: self.seconds.map(|s| (s * 1000.0) as u64), ..Menu::default() };
+        let mut unsupported = None;
+        for (at, set, rep) in self.all() {
             let get = |k: &str| rep.attr(k).or(set.attr(k));
             let mime = get("mimeType").or(get("contentType")).unwrap_or_default();
-            let kind = if mime.starts_with("video") {
-                "video"
-            } else if mime.starts_with("audio") {
-                "audio"
-            } else {
+            let number = |k: &str| get(k).and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+            let (height, bandwidth) = (number("height"), rep.number("bandwidth")?.unwrap_or(0));
+            let (kind, list) = match mime {
+                m if m.starts_with("video") => ('v', &mut menu.videos),
+                m if m.starts_with("audio") => ('s', &mut menu.sounds),
+                "text/vtt" => ('t', &mut menu.subtitles),
+                _ => continue,
+            };
+            let mut entry = Entry {
+                id: format!("{kind}{at}-{height}-{bandwidth}"),
+                width: number("width"),
+                height,
+                fps: get("frameRate").and_then(rate),
+                bandwidth,
+                codecs: get("codecs").unwrap_or_default().into(),
+                language: get("lang").map(String::from),
+                name: set.first("Label").map(|l| l.text.trim().to_string()).filter(|l| !l.is_empty()),
+                url: None,
+                container: None,
+                sound: None,
+            };
+            if kind == 't' {
+                // Only subtitles in one file of their own.
+                if rep.first("BaseURL").or(set.first("BaseURL")).is_some() {
+                    entry.url = Some(with_base(&with_base(&self.base, set)?, rep)?);
+                    list.push(entry);
+                }
                 continue;
-            };
-            let height: u64 = get("height").and_then(|h| h.parse().ok()).unwrap_or(0);
-            let rank = match max_height {
-                // Nothing above the limit wins over something within it.
-                Some(max) if height > max => (0, u64::MAX - height),
-                _ => (height + 1, rep.number("bandwidth")?.unwrap_or(0)),
-            };
-            if best.get(kind).is_none_or(|b| rank > (b.0, b.1)) {
-                best.insert(kind, (rank.0, rank.1, set, rep));
+            }
+            match read_track(&self.base, &self.period, set, rep, self.seconds) {
+                Ok(t) => {
+                    entry.container = Some(t.container);
+                    list.push(entry);
+                }
+                Err(r) if r.reason == Reason::UnsupportedFormat => unsupported = Some(r),
+                Err(r) => return Err(r),
             }
         }
+        if menu.videos.is_empty() && menu.sounds.is_empty() {
+            return Err(unsupported.unwrap_or_else(unrecognised));
+        }
+        // The first language is the main one. Sound in the same format as the
+        // video is joined most safely.
+        let main = menu.sounds.first().and_then(|s| s.language.clone());
+        for v in &mut menu.videos {
+            let fits = |s: &&Entry| (s.language == main, s.container == v.container, s.bandwidth);
+            if let Some(s) = menu.sounds.iter().max_by_key(fits) {
+                v.sound = Some(s.id.clone());
+                v.bandwidth += s.bandwidth;
+            }
+        }
+        Ok(menu)
     }
-    let mut track =
-        |kind: &str| best.remove(kind).map(|(_, _, set, rep)| read_track(&base, period, set, rep, seconds)).transpose();
-    let (video, audio) = (track("video")?, track("audio")?);
-    match (video, audio) {
-        (Some(main), audio) => Ok(Plan { main, audio }),
-        (None, Some(main)) => Ok(Plan { main, audio: None }),
-        _ => Err(unrecognised()),
+
+    fn track(&self, id: &str) -> Result<Track, Refusal> {
+        let at = id.get(1..).and_then(|i| i.split('-').next()).unwrap_or_default();
+        let (_, set, rep) = self.all().find(|(a, ..)| a == at).ok_or_else(unrecognised)?;
+        read_track(&self.base, &self.period, set, rep, self.seconds)
     }
+}
+
+/// `25` or `30000/1001` pictures per second.
+fn rate(s: &str) -> Option<f64> {
+    let (a, b) = s.split_once('/').unwrap_or((s, "1"));
+    let (a, b): (f64, f64) = (a.trim().parse().ok()?, b.trim().parse().ok()?);
+    (a > 0.0 && b > 0.0).then(|| a / b)
 }
 
 fn with_base(base: &Url, n: &Node) -> Result<Url, Refusal> {
@@ -148,6 +243,7 @@ fn read_track(base: &Url, period: &Node, set: &Node, rep: &Node, seconds: Option
         return Err(Refusal::new(Reason::UnsupportedFormat));
     };
     // The closest element wins; missing values come from its parents.
+    let millis = seconds.map(|s| (s * 1000.0) as u64);
     let levels = [rep, set, period];
     let merged = |name: &str| -> Option<Node> {
         let found: Vec<_> = levels.iter().filter_map(|l| l.first(name)).collect();
@@ -218,7 +314,7 @@ fn read_track(base: &Url, period: &Node, set: &Node, rep: &Node, seconds: Option
             .attr("initialization")
             .map(|i| Ok(Segment { url: join(&base, &fill(i, 0, 0)?)?, range: None }))
             .transpose()?;
-        return Ok(Track { init, segments, container });
+        return Ok(Track { init, segments, container, millis });
     }
     if merged("SegmentList").is_some() {
         let list = levels.iter().find_map(|l| l.first("SegmentList")).ok_or_else(unrecognised)?;
@@ -231,13 +327,13 @@ fn read_track(base: &Url, period: &Node, set: &Node, rep: &Node, seconds: Option
         if segments.is_empty() || segments.len() > MAX_SEGMENTS {
             return Err(unrecognised());
         }
-        return Ok(Track { init, segments, container });
+        return Ok(Track { init, segments, container, millis });
     }
     // One complete file for the whole track.
     if rep.first("BaseURL").is_none() && set.first("BaseURL").is_none() {
         return Err(unrecognised());
     }
-    Ok(Track { init: None, segments: vec![Segment { url: base, range: None }], container })
+    Ok(Track { init: None, segments: vec![Segment { url: base, range: None }], container, millis })
 }
 
 fn byte_range(v: &str) -> Result<(u64, u64), Refusal> {
@@ -302,7 +398,7 @@ mod tests {
         let x = format!(
             "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" xmlns:cenc=\"urn:mpeg:cenc:2013\" mediaPresentationDuration=\"PT10S\" {attrs}><Period>{inner}</Period></MPD>"
         );
-        read(x.as_bytes(), &Url::parse("https://a.b/v/x.mpd").unwrap(), Some(720))
+        read(x.as_bytes(), &Url::parse("https://a.b/v/x.mpd").unwrap(), &Pick::up_to(Some(720)))
     }
     const SETS: &str = r#"<AdaptationSet mimeType="video/mp4"><SegmentTemplate timescale="10" duration="40" startNumber="1" media="$RepresentationID$/$Number%03d$.m4s?a=1&amp;b=2" initialization="$RepresentationID$/i.mp4"/>
         <Representation id="hi" height="1080" bandwidth="9"/><Representation id="mid" height="720" bandwidth="5"/><Representation id="low" height="360" bandwidth="1"/></AdaptationSet>
@@ -335,7 +431,7 @@ mod tests {
         assert_eq!(why("", "").reason, Reason::UnrecognisedManifest);
         let dtd = b"<!DOCTYPE MPD [<!ENTITY x \"y\">]><MPD><Period/></MPD>";
         assert_eq!(
-            read(dtd, &Url::parse("https://a.b/").unwrap(), None).unwrap_err().reason,
+            read(dtd, &Url::parse("https://a.b/").unwrap(), &Pick::default()).unwrap_err().reason,
             Reason::UnrecognisedManifest
         );
     }

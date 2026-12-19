@@ -1,5 +1,8 @@
-use crate::{Container, MAX_SEGMENTS, Refusal, Segment, Track, join, protection_of, unrecognised};
-use m3u8_rs::{AlternativeMediaType, Playlist};
+use crate::{
+    Container, Entry, MAX_SEGMENTS, Menu, Pick, Refusal, Segment, Track, best, join, only_sound, protection_of,
+    unrecognised,
+};
+use m3u8_rs::{AlternativeMedia, AlternativeMediaType, MasterPlaylist, Playlist};
 use udm_core::policy::{Protection, Reason};
 use url::Url;
 
@@ -9,6 +12,7 @@ pub enum Hls {
     Choice {
         main: Url,
         audio: Option<Url>,
+        subtitle: Option<Url>,
     },
     Media(Track),
 }
@@ -35,36 +39,131 @@ fn check_protection(text: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
-pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Hls, Refusal> {
+/// The video heights on offer. Empty when there is no choice. The list must
+/// pass the same checks as for a download.
+pub fn heights(text: &[u8], base: &Url) -> Result<Vec<u64>, Refusal> {
+    Ok(menu(text, base)?.map_or(vec![], |m| crate::sorted(m.videos.iter().map(|v| v.height))))
+}
+
+/// Everything a main playlist offers. `None` for a playlist of segments.
+pub fn menu(text: &[u8], base: &Url) -> Result<Option<Menu>, Refusal> {
+    match parse(text)? {
+        Playlist::MasterPlaylist(m) => {
+            let all = entries(&m, base)?;
+            if all.videos.is_empty() && all.sounds.is_empty() { Err(unrecognised()) } else { Ok(Some(all)) }
+        }
+        Playlist::MediaPlaylist(_) => read(text, base, &Pick::default()).map(|_| None),
+    }
+}
+
+fn parse(text: &[u8]) -> Result<Playlist, Refusal> {
     let s = std::str::from_utf8(text).map_err(|_| unrecognised())?;
     if !s.trim_start_matches('\u{feff}').trim_start().starts_with("#EXTM3U") {
         return Err(unrecognised());
     }
     check_protection(s)?;
-    match m3u8_rs::parse_playlist_res(text).map_err(|_| unrecognised())? {
+    m3u8_rs::parse_playlist_res(text).map_err(|_| unrecognised())
+}
+
+/// The same track has the same id in every quality group.
+fn track_id(kind: char, a: &AlternativeMedia) -> String {
+    format!("{kind}-{}-{}", a.language.as_deref().unwrap_or_default(), a.name).chars().take(100).collect()
+}
+fn group<'a>(m: &'a MasterPlaylist, kind: AlternativeMediaType, id: &str) -> Vec<&'a AlternativeMedia> {
+    let mut all: Vec<_> = m.alternatives.iter().filter(|a| a.media_type == kind && a.group_id == id).collect();
+    all.sort_by_key(|a| (!a.default, !a.autoselect));
+    all
+}
+
+fn entries(m: &MasterPlaylist, base: &Url) -> Result<Menu, Refusal> {
+    let mut menu = Menu::default();
+    let mut groups = vec![];
+    for (i, v) in m.variants.iter().enumerate().filter(|(_, v)| !v.is_i_frame) {
+        let codecs = v.codecs.clone().unwrap_or_default();
+        let sound_only = v.resolution.is_none() && only_sound(&codecs);
+        let height = v.resolution.map_or(0, |r| r.height);
+        // Without an address, the sound is already inside the video.
+        let sound = v.audio.as_ref().and_then(|g| {
+            let first = group(m, AlternativeMediaType::Audio, g).into_iter().next()?;
+            first.uri.is_some().then(|| track_id('s', first))
+        });
+        let entry = Entry {
+            id: format!("{}{i}-{height}-{}", if sound_only { 's' } else { 'v' }, v.bandwidth),
+            width: v.resolution.map_or(0, |r| r.width),
+            height,
+            fps: v.frame_rate,
+            bandwidth: v.average_bandwidth.unwrap_or(v.bandwidth),
+            codecs,
+            language: None,
+            name: None,
+            url: Some(join(base, &v.uri)?),
+            container: None,
+            sound,
+        };
+        if sound_only {
+            menu.sounds.push(entry);
+        } else {
+            groups.push((height, v.bandwidth, v.audio.clone()));
+            menu.videos.push(entry);
+        }
+    }
+    // Sound alone comes from the group of the best video.
+    groups.sort_by_key(|g| std::cmp::Reverse((g.0, g.1)));
+    let mut order: Vec<&AlternativeMedia> = vec![];
+    for (_, _, g) in &groups {
+        order.extend(g.iter().flat_map(|g| group(m, AlternativeMediaType::Audio, g)));
+    }
+    order.extend(m.alternatives.iter().filter(|a| a.media_type == AlternativeMediaType::Subtitles));
+    for a in order {
+        let Some(uri) = &a.uri else { continue };
+        let (kind, list) = match a.media_type {
+            AlternativeMediaType::Audio => ('s', &mut menu.sounds),
+            _ => ('t', &mut menu.subtitles),
+        };
+        let id = track_id(kind, a);
+        if list.iter().any(|e| e.id == id) {
+            continue;
+        }
+        list.push(Entry {
+            id,
+            width: 0,
+            height: 0,
+            fps: None,
+            bandwidth: 0,
+            codecs: String::new(),
+            language: a.language.clone(),
+            name: Some(a.name.clone()),
+            url: Some(join(base, uri)?),
+            container: None,
+            sound: None,
+        });
+    }
+    Ok(menu)
+}
+
+pub fn read(text: &[u8], base: &Url, pick: &Pick) -> Result<Hls, Refusal> {
+    match parse(text)? {
         Playlist::MasterPlaylist(m) => {
-            let height = |v: &m3u8_rs::VariantStream| v.resolution.map_or(0, |r| r.height);
-            let all: Vec<_> = m.variants.iter().filter(|v| !v.is_i_frame).collect();
-            let fits = |v: &&&m3u8_rs::VariantStream| max_height.is_none_or(|max| height(v) <= max);
-            let best = all
-                .iter()
-                .filter(fits)
-                .max_by_key(|v| (height(v), v.bandwidth))
-                .or_else(|| all.iter().min_by_key(|v| (height(v), v.bandwidth)))
-                .ok_or_else(unrecognised)?;
-            let audio = best.audio.as_ref().and_then(|group| {
-                let mut tracks: Vec<_> = m
-                    .alternatives
-                    .iter()
-                    .filter(|a| a.media_type == AlternativeMediaType::Audio && &a.group_id == group)
-                    .collect();
-                tracks.sort_by_key(|a| (!a.default, !a.autoselect));
-                // Without an address, the sound is already inside the video.
-                tracks.first().and_then(|a| a.uri.clone())
-            });
-            let main = join(base, &best.uri)?;
-            let audio = audio.map(|a| join(base, &a)).transpose()?.filter(|a| *a != main);
-            Ok(Hls::Choice { main, audio })
+            let menu = entries(&m, base)?;
+            let find = |list: &[Entry], id: &Option<String>| {
+                list.iter().find(|e| Some(&e.id) == id.as_ref()).and_then(|e| e.url.clone())
+            };
+            let subtitle = find(&menu.subtitles, &pick.subtitle);
+            if pick.sound_only()
+                && let Some(main) = find(&menu.sounds, &pick.sound)
+            {
+                return Ok(Hls::Choice { main, audio: None, subtitle });
+            }
+            let video = best(&menu.videos, pick).or_else(|| best(&menu.sounds, pick)).ok_or_else(unrecognised)?;
+            let main = video.url.clone().ok_or_else(unrecognised)?;
+            // The picked language, from the group that belongs to this quality.
+            let own =
+                m.variants.iter().find(|v| join(base, &v.uri).as_ref() == Ok(&main)).and_then(|v| v.audio.as_ref());
+            let tracks = own.map_or(vec![], |g| group(&m, AlternativeMediaType::Audio, g));
+            let picked = tracks.iter().find(|a| pick.sound.as_ref() == Some(&track_id('s', a)));
+            let audio = picked.or(tracks.first()).and_then(|a| a.uri.as_ref());
+            let audio = audio.map(|a| join(base, a)).transpose()?.filter(|a| *a != main);
+            Ok(Hls::Choice { main, audio, subtitle })
         }
         Playlist::MediaPlaylist(p) => {
             if !p.end_list {
@@ -97,6 +196,7 @@ pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Hls, Ref
                 };
                 segments.push(Segment { url, range });
             }
+            let millis = (p.segments.iter().map(|s| f64::from(s.duration)).sum::<f64>() * 1000.0) as u64;
             let path = segments[0].url.path().to_ascii_lowercase();
             let container = if init.is_some() {
                 Container::Mp4
@@ -105,7 +205,7 @@ pub fn read(text: &[u8], base: &Url, max_height: Option<u64>) -> Result<Hls, Ref
             } else {
                 Container::Ts
             };
-            Ok(Hls::Media(Track { init, segments, container }))
+            Ok(Hls::Media(Track { init, segments, container, millis: Some(millis) }))
         }
     }
 }
@@ -115,7 +215,11 @@ mod tests {
     use super::*;
 
     fn go(body: &str) -> Result<Hls, Refusal> {
-        read(format!("#EXTM3U\n{body}").as_bytes(), &Url::parse("https://a.b/v/list.m3u8?t=1").unwrap(), Some(720))
+        read(
+            format!("#EXTM3U\n{body}").as_bytes(),
+            &Url::parse("https://a.b/v/list.m3u8?t=1").unwrap(),
+            &Pick::up_to(Some(720)),
+        )
     }
     fn why(body: &str) -> Reason {
         go(body).unwrap_err().reason
@@ -159,7 +263,7 @@ mod tests {
     fn refuses_live_and_unknown() {
         assert_eq!(why(&VOD.replace("#EXT-X-ENDLIST\n", "")), Reason::LiveStream);
         assert_eq!(
-            read(b"<html>", &Url::parse("https://a.b/").unwrap(), None).unwrap_err().reason,
+            read(b"<html>", &Url::parse("https://a.b/").unwrap(), &Pick::default()).unwrap_err().reason,
             Reason::UnrecognisedManifest
         );
         assert_eq!(why(&VOD.replace("1.ts", "file:///etc/passwd")), Reason::UnrecognisedManifest);
@@ -171,8 +275,43 @@ mod tests {
     fn picks_quality_and_separate_sound() {
         let m = "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"s\",NAME=\"fr\",URI=\"fr.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"s\",NAME=\"en\",DEFAULT=YES,AUTOSELECT=YES,URI=\"en.m3u8\"\n\
             #EXT-X-STREAM-INF:BANDWIDTH=9,RESOLUTION=1920x1080,AUDIO=\"s\"\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5,RESOLUTION=1280x720,AUDIO=\"s\"\nmid.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=640x360\nlow.m3u8\n";
-        let Hls::Choice { main, audio } = go(m).unwrap() else { panic!() };
+        let Hls::Choice { main, audio, .. } = go(m).unwrap() else { panic!() };
         assert_eq!((main.as_str(), audio.unwrap().as_str()), ("https://a.b/v/mid.m3u8", "https://a.b/v/en.m3u8"));
+        let base = Url::parse("https://a.b/v/list.m3u8").unwrap();
+        assert_eq!(heights(format!("#EXTM3U\n{m}").as_bytes(), &base).unwrap(), [1080, 720, 360]);
+        assert_eq!(heights(format!("#EXTM3U\n{VOD}").as_bytes(), &base).unwrap(), [0u64; 0]);
+        let locked = format!("#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"k\"\n{m}");
+        assert_eq!(heights(locked.as_bytes(), &base).unwrap_err().reason, Reason::EncryptedStream);
+    }
+
+    #[test]
+    fn lists_and_finds_every_track() {
+        let m = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lo\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,URI=\"en-lo.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"lo\",LANGUAGE=\"fr\",NAME=\"French\",URI=\"fr-lo.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"hi\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,URI=\"en-hi.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"hi\",LANGUAGE=\"fr\",NAME=\"French\",URI=\"fr-hi.m3u8\"\n\
+            #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"t\",LANGUAGE=\"de\",NAME=\"German\",URI=\"de.m3u8\"\n#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"c\",NAME=\"cc\",INSTREAM-ID=\"CC1\"\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=9,AVERAGE-BANDWIDTH=8,CODECS=\"avc1.64001f,mp4a.40.2\",RESOLUTION=1280x720,AUDIO=\"hi\",SUBTITLES=\"t\"\nhi.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=3,RESOLUTION=640x360,AUDIO=\"lo\"\nlo.m3u8\n\
+            #EXT-X-STREAM-INF:BANDWIDTH=1,CODECS=\"mp4a.40.2\"\nradio.m3u8\n";
+        let base = Url::parse("https://a.b/").unwrap();
+        let all = menu(m.as_bytes(), &base).unwrap().unwrap();
+        let ids = |l: &[Entry]| l.iter().map(|e| e.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&all.videos), ["v0-720-9", "v1-360-3"]);
+        assert_eq!(ids(&all.sounds), ["s2-0-1", "s-en-English", "s-fr-French"]);
+        assert_eq!((ids(&all.subtitles), all.videos[0].bandwidth), (vec!["t-de-German".to_string()], 8));
+        let go = |video: Option<&str>, sound: Option<&str>, subtitle: Option<&str>| {
+            let own = |s: Option<&str>| s.map(String::from);
+            let pick = Pick { video: own(video), sound: own(sound), subtitle: own(subtitle), max_height: Some(360) };
+            let Hls::Choice { main, audio, subtitle } = read(m.as_bytes(), &base, &pick).unwrap() else { panic!() };
+            [Some(main), audio, subtitle].map(|u| u.map(|u| u.path()[1..].to_string()).unwrap_or_default())
+        };
+        assert_eq!(
+            go(Some("v0-720-9"), Some("s-fr-French"), Some("t-de-German")),
+            ["hi.m3u8", "fr-hi.m3u8", "de.m3u8"]
+        );
+        assert_eq!(go(Some("v1-360-3"), Some("s-fr-French"), None), ["lo.m3u8", "fr-lo.m3u8", ""]);
+        assert_eq!(go(None, Some("s-fr-French"), None), ["fr-hi.m3u8", "", ""]);
+        assert_eq!(go(None, Some("s2-0-1"), None), ["radio.m3u8", "", ""]);
+        // A quality that is gone falls back to the height limit.
+        assert_eq!(go(Some("v7-1080-99"), None, None), ["lo.m3u8", "en-lo.m3u8", ""]);
     }
 
     #[test]

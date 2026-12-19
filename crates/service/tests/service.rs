@@ -25,16 +25,17 @@ fn link(url: &str) -> Candidate {
         kind: DownloadKind::File,
         page_origin: None,
         suggested_name: None,
+        title: None,
         encrypted_media_seen: false,
     }
 }
 fn local() -> AddOptions {
-    AddOptions { private_address_confirmed: true, ..Default::default() }
+    AddOptions { private_address_confirmed: true, allow_duplicate: true, ..Default::default() }
 }
 fn add(s: &Service, url: &str, o: AddOptions) -> DownloadId {
     match s.add(link(url), o).unwrap() {
         Added::Accepted { id } => id,
-        Added::NotAllowed { verdict } => panic!("{verdict:?}"),
+        a => panic!("{a:?}"),
     }
 }
 async fn until(s: &Service, id: DownloadId, want: impl Fn(&View) -> bool) -> View {

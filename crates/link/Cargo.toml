@@ -8,6 +8,13 @@ license.workspace = true
 name = "udm-host"
 path = "src/main.rs"
 
+[features]
+test-site = ["udm-service/test-site"]
+
+[[example]]
+name = "browser_test"
+required-features = ["test-site"]
+
 [dependencies]
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
