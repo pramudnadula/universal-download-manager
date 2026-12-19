@@ -37,7 +37,12 @@ The app is placed in `target/debug/bundle`. Load the folder
 `apps/extension/.output/chrome-mv3` as an unpacked extension, then use Connect
 in the app's settings and allow the extension when the app asks.
 
+Streams with separate sound and video need [FFmpeg](https://ffmpeg.org) on the
+computer. On a Mac: `brew install ffmpeg`. Everything else works without it.
+
 ## Test
+
+Without FFmpeg, the test for joining sound and video only checks the message.
 
 ```bash
 cargo test --workspace

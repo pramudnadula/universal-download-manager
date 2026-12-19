@@ -144,23 +144,62 @@ async fn a_paused_stream_keeps_its_finished_segments() {
     assert_eq!(web.seen().len(), 1 + NAMES.len() - kept.len(), "only the playlist and the missing segments");
 }
 
+/// What FFmpeg decodes from one track of a file, as a checksum.
+fn decoded(file: &Path, track: &str) -> String {
+    let o = std::process::Command::new(std::env::var_os("UDM_FFMPEG").unwrap_or("ffmpeg".into()))
+        .args(["-nostdin", "-v", "error", "-i"])
+        .arg(file)
+        .args(["-map", track, "-f", "md5", "-"])
+        .output()
+        .unwrap();
+    assert!(o.status.success() && o.stderr.is_empty(), "{}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8(o.stdout).unwrap()
+}
+
+/// Run with `UDM_FFMPEG=/missing` to test a computer without FFmpeg.
 #[tokio::test]
-async fn separate_sound_needs_ffmpeg() {
-    let (dir, web) = (tempfile::tempdir().unwrap(), site().await);
-    text(
-        &web,
-        "/v/two.m3u8",
-        "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,URI=\"sound.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nmedia.m3u8\n",
-    );
-    web.put("/v/sound.m3u8", Resource::new(fixture("media.m3u8")));
-    let s = open(dir.path());
-    let v = done(&s, add(&s, &web.url("/v/two.m3u8"))).await;
-    if v.state == DownloadState::Completed {
-        // FFmpeg is installed here. Both inputs hold video and sound, so one of each is used.
-        assert!(v.total.unwrap() > 10_000);
-        println!("merged with FFmpeg");
-    } else {
-        assert_eq!(v.error_code.as_deref(), Some("ffmpeg_missing"));
-        println!("FFmpeg is not installed, so merging was not tested");
+async fn separate_sound_and_video_are_joined() {
+    let (dir, web) = (tempfile::tempdir().unwrap(), TestServer::start().await);
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/separate");
+    for e in std::fs::read_dir(&from).unwrap().map(|e| e.unwrap()) {
+        let path = format!("/s/{}", e.file_name().to_string_lossy());
+        web.put(&path, Resource::new(std::fs::read(e.path()).unwrap()));
     }
+    for (name, end) in [("mp4", ""), ("ts", "-ts")] {
+        text(
+            &web,
+            &format!("/s/{name}.m3u8"),
+            &format!(
+                "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,URI=\"sound{end}.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1,AUDIO=\"a\"\nvideo{end}.m3u8\n"
+            ),
+        );
+    }
+    // FFmpeg cannot always read DASH lists, so each DASH track is put together here.
+    let track = |n: u8| {
+        let parts = [format!("init-stream{n}"), format!("chunk-stream{n}-00001"), format!("chunk-stream{n}-00002")];
+        let all = parts.iter().flat_map(|p| std::fs::read(from.join(format!("{p}.m4s"))).unwrap()).collect::<Vec<_>>();
+        let file = dir.path().join(format!("track{n}.mp4"));
+        std::fs::write(&file, all).unwrap();
+        file
+    };
+    let s = open(dir.path());
+    for (path, video, sound) in [
+        ("mp4.m3u8", from.join("video.m3u8"), from.join("sound.m3u8")),
+        ("ts.m3u8", from.join("video-ts.m3u8"), from.join("sound-ts.m3u8")),
+        ("dash.mpd", track(0), track(1)),
+    ] {
+        let v = done(&s, add(&s, &web.url(&format!("/s/{path}")))).await;
+        if v.error_code.as_deref() == Some("ffmpeg_missing") {
+            println!("{path}: FFmpeg is not installed, so joining was not tested");
+            continue;
+        }
+        assert_eq!(v.state, DownloadState::Completed, "{path}: {:?}", v.error_detail);
+        let file = Path::new(&v.path);
+        assert_eq!(file.extension().unwrap(), "mp4", "{path}");
+        assert_eq!(&std::fs::read(file).unwrap()[4..8], b"ftyp", "{path}");
+        assert_eq!(decoded(file, "0:v"), decoded(&video, "0:v"), "{path}");
+        assert_eq!(decoded(file, "0:a"), decoded(&sound, "0:a"), "{path}");
+        println!("{path}: joined");
+    }
+    assert_eq!(left(dir.path()), 0);
 }

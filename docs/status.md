@@ -9,6 +9,9 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - Queue, priorities, schedules, categories and library (automated tests).
 - Clear HLS and DASH. DRM-protected, encrypted and live streams are refused
   before any media is requested (automated tests and the real app).
+- Joining separate sound and video with FFmpeg 9.1: HLS with MP4 or TS pieces,
+  and DASH. The joined file decodes to the same picture and sound as the
+  pieces (automated tests on short H.264 and AAC samples, not the app's window).
 - Adding, pausing, the warning for local addresses, the DRM message, settings
   and library in the packaged debug app.
 - The extension in Brave 157 with a temporary profile: connection, approval in
@@ -21,7 +24,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 
 - Windows and Linux. The browser connection is not written for Windows.
 - Chrome, Edge and Firefox with the real extension.
-- Joining separate sound and video, which needs FFmpeg.
+- Joining WebM tracks, and other video or sound formats.
 - The light appearance, and installing site rules through the app's window.
 - Downloads from the internet, long lists, speed and memory use.
 

@@ -88,7 +88,12 @@ impl Service {
             Some(_) => Some(find_ffmpeg().ok_or(ServiceError::FfmpegMissing)?),
             None => None,
         };
-        let ext = extension(&plan.main);
+        let ext = match &plan.audio {
+            None => extension(&plan.main),
+            // FFmpeg writes a new file. WebM holds only WebM tracks.
+            Some(a) if matches!((plan.main.container, a.container), (Container::WebM, Container::WebM)) => "webm",
+            Some(_) => "mp4",
+        };
         self.store().set_name(d.id, &video_name(&d.name, ext))?;
         self.changed(d.id);
 
