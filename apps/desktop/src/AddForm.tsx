@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Destination, type Options, type Pick, type Schedule, type SiteInfo, type Verdict } from "./api";
 import { helpText } from "./Extras";
-import { isStream, length, linksIn, optionText, trackText } from "./format";
+import { isOn, isStream, length, linksIn, optionText, trackText } from "./format";
 
 export type Run = (work: Promise<unknown>) => Promise<void>;
 
@@ -18,7 +18,9 @@ export function AddForm({ run }: { run: Run }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [tip, setTip] = useState("");
   const links = linksIn(text);
-  const stream = links.length === 1 && isStream(links[0]!) ? links[0]! : null;
+  const [hosts, setHosts] = useState<string[]>([]);
+  const [looking, setLooking] = useState(false);
+  const stream = links.length === 1 && (isStream(links[0]!) || isOn(links[0]!, hosts)) ? links[0]! : null;
   const [found, setFound] = useState<{ url: string; answer: Options } | null>(null);
   // "v" and "s" tell a video from a sound track.
   const [choice, setChoice] = useState("");
@@ -34,13 +36,16 @@ export function AddForm({ run }: { run: Run }) {
     const pick = { ...(id && { video: id }), ...(id && sound && { sound }), ...(subtitle && { subtitle }) };
     return Object.keys(pick).length ? pick : null;
   };
-  const look = (url: string, confirmed: boolean) =>
-    void run(api.options(url, confirmed).then((answer) => { forget(); setFound({ url, answer }); }));
+  const look = (url: string, confirmed: boolean) => {
+    setLooking(true);
+    void run(api.options(url, confirmed).then((answer) => { forget(); setFound({ url, answer }); }).finally(() => setLooking(false)));
+  };
   const suggest = () => run(api.suggestName(name.trim()).then((h) => {
     if (h.status === "ok") setName(h.suggestion);
     setTip(h.status === "ok" ? "" : helpText(h));
   }));
 
+  useEffect(() => void run(api.tools().then((t) => setHosts(t.on ? t.hosts : []))), [run]);
   useEffect(() => {
     if (more) void run(Promise.all([api.destinations().then(setFolders), api.schedules().then(setSchedules)]));
   }, [more, run]);
@@ -83,14 +88,14 @@ export function AddForm({ run }: { run: Run }) {
       {text.trim() && !links.length && <p className="hint">Enter a link that starts with https:// or http://.</p>}
       {stream && (
         <div className="row">
-          {!answer && <button type="button" onClick={() => look(stream, false)}>Choose quality</button>}
+          {!answer && <button type="button" disabled={looking} onClick={() => look(stream, false)}>{looking ? "Reading the qualities" : "Choose quality"}</button>}
           {options && (options.videos.length + options.sounds.length > 1
             ? <label>Quality <select value={choice} onChange={(e) => setChoice(e.target.value)}>
               <option value="">Use my setting</option>
               {options.videos.map((o) => <option key={o.id} value={`v${o.id}`}>{optionText(o)}</option>)}
               {options.videos.length > 0 && options.sounds.map((o) => <option key={o.id} value={`s${o.id}`}>{optionText(o, true)}</option>)}
             </select></label>
-            : <span className="hint" role="status">This stream has one quality{options.videos[0]?.size ? `: ${optionText(options.videos[0])}` : "."}</span>)}
+            : <span className="hint" role="status">This video has one quality{options.videos[0]?.size ? `: ${optionText(options.videos[0])}` : "."}</span>)}
           {options && options.sounds.length > 1 && choice.startsWith("v") &&
             <label>Sound <select value={sound} onChange={(e) => setSound(e.target.value)}>
               <option value="">Main sound</option>

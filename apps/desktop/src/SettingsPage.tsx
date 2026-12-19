@@ -3,7 +3,7 @@ import { api, type CategoryRule, type Destination, type Schedule, type Settings 
 import { clock, minuteOf } from "./format";
 import type { Run } from "./AddForm";
 import { BrowserSettings } from "./Browsers";
-import { AssistantSettings, RulesSettings } from "./Extras";
+import { AssistantSettings, RulesSettings, WebsiteSettings } from "./Extras";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -37,6 +37,7 @@ export function SettingsPage({ run }: { run: Run }) {
       </form>
 
       <BrowserSettings run={run} />
+      <WebsiteSettings run={run} />
 
       <section>
         <h2>Folders</h2>
