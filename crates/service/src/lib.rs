@@ -1,9 +1,11 @@
 //! Ties the policy, database and engine together. The desktop app and the
 //! browser link both use this type, so the same rules apply to each of them.
 
+pub mod assistant;
 pub mod categories;
 mod media;
 pub mod schedule;
+pub mod site_rules;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -234,7 +236,17 @@ impl Service {
         }
         let id = DownloadId::new();
         let origin = origin(&c.url);
-        let verdict = match policy::approve(id, &c, &self.context(o.private_address_confirmed)) {
+        let context = self.context(o.private_address_confirmed);
+        // Rules run only for links that are allowed, and their result is
+        // checked again like any other link.
+        if c.kind == DownloadKind::File
+            && policy::evaluate(&c, &context).is_allowed()
+            && let Some(better) = self.apply_rules(&c.url)?
+        {
+            c.kind = kind_of(&better);
+            c.url = better;
+        }
+        let verdict = match policy::approve(id, &c, &context) {
             Ok(job) => {
                 let guess = o.name.as_deref().or(c.suggested_name.as_deref()).map(names::safe_file_name);
                 let mut name = guess.unwrap_or_else(|| {

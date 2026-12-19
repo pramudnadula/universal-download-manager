@@ -11,12 +11,14 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "sync", "time", "net", "io-util", "fs", "process"] }
 tokio-util = "0.7.20"
+udm-assist = { version = "0.1.0", path = "../assist" }
 udm-core = { version = "0.1.0", path = "../core" }
 udm-engine = { version = "0.1.0", path = "../engine" }
 udm-media = { version = "0.1.0", path = "../media" }
 futures-util = "0.3.34"
 udm-store = { version = "0.1.0", path = "../store" }
 url = "2.5.9"
+udm-rules = { version = "0.1.0", path = "../rules" }
 
 [dev-dependencies]
 tempfile = "3.27.0"

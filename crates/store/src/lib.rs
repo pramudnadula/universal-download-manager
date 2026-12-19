@@ -102,6 +102,30 @@ pub struct CategoryRule {
     pub pattern: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiProvider {
+    pub id: i64,
+    pub kind: String,
+    pub name: String,
+    pub endpoint: Option<String>,
+    pub model: String,
+    #[serde(skip)]
+    pub secret_ref: Option<String>,
+    /// Kinds of data the user allowed this provider to see.
+    pub allowed: Vec<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct InstalledRules {
+    pub id: String,
+    pub version: u32,
+    pub publisher_key: String,
+    pub sha256: [u8; 32],
+    pub enabled: bool,
+    pub package: String,
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -529,6 +553,114 @@ impl Store {
             .db
             .prepare("SELECT browser,extension_id FROM paired_client WHERE revoked_at IS NULL ORDER BY approved_at")?;
         Ok(q.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    // Assistant
+
+    pub fn ai_providers(&self) -> Result<Vec<AiProvider>> {
+        let mut q = self.db.prepare(
+            "SELECT id,kind,name,endpoint,model,secret_ref,
+               (SELECT group_concat(data_class) FROM ai_consent c WHERE c.provider_id=p.id) FROM ai_provider p ORDER BY id",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok(AiProvider {
+                id: r.get(0)?,
+                kind: r.get(1)?,
+                name: r.get(2)?,
+                endpoint: r.get(3)?,
+                model: r.get(4)?,
+                secret_ref: r.get(5)?,
+                allowed: r
+                    .get::<_, Option<String>>(6)?
+                    .map(|a| a.split(',').map(Into::into).collect())
+                    .unwrap_or_default(),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn add_ai_provider(
+        &self,
+        kind: &str,
+        name: &str,
+        endpoint: Option<&str>,
+        model: &str,
+        secret_ref: Option<&str>,
+    ) -> Result<i64> {
+        self.db.execute(
+            "INSERT INTO ai_provider(kind,name,endpoint,model,secret_ref) VALUES(?1,?2,?3,?4,?5)",
+            params![kind, name, endpoint, model, secret_ref],
+        )?;
+        Ok(self.db.last_insert_rowid())
+    }
+    pub fn remove_ai_provider(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM ai_provider WHERE id=?1", [id])?;
+        Ok(())
+    }
+    pub fn set_ai_consent(&self, provider: i64, class: &str, allowed: bool) -> Result<()> {
+        if allowed {
+            self.db.execute(
+                "INSERT INTO ai_consent(provider_id,data_class,granted_at) VALUES(?1,?2,?3) ON CONFLICT DO NOTHING",
+                params![provider, class, now_ms()],
+            )?;
+        } else {
+            self.db
+                .execute("DELETE FROM ai_consent WHERE provider_id=?1 AND data_class=?2", params![provider, class])?;
+        }
+        Ok(())
+    }
+    /// Records that data was sent and its kinds, but never the data itself.
+    pub fn log_ai_request(&self, provider: i64, feature: &str, classes: &str, status: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO ai_request_log(provider_id,feature,data_classes,status,at) VALUES(?1,?2,?3,?4,?5)",
+            params![provider, feature, classes, status, now_ms()],
+        )?;
+        Ok(())
+    }
+
+    // Site rules
+
+    pub fn save_rules(&mut self, r: &InstalledRules) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute(
+            "INSERT INTO plugin(id,version,publisher_key,package_sha256,enabled,installed_at) VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(id) DO UPDATE SET version=excluded.version, package_sha256=excluded.package_sha256",
+            params![r.id, r.version.to_string(), r.publisher_key, r.sha256.as_slice(), r.enabled, now_ms()],
+        )?;
+        let json = serde_json::to_string(&r.package).map_err(|e| StoreError::Invalid(e.to_string()))?;
+        tx.execute(
+            "INSERT INTO setting(key,value_json) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+            params![format!("rules.{}", r.id), json],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn installed_rules(&self) -> Result<Vec<InstalledRules>> {
+        let mut q = self.db.prepare(
+            "SELECT p.id,p.version,p.publisher_key,p.package_sha256,p.enabled,json_extract(s.value_json,'$')
+             FROM plugin p JOIN setting s ON s.key='rules.'||p.id ORDER BY p.installed_at",
+        )?;
+        let rows = q.query_map([], |r| {
+            Ok(InstalledRules {
+                id: r.get(0)?,
+                version: r.get::<_, String>(1)?.parse().unwrap_or(u32::MAX),
+                publisher_key: r.get(2)?,
+                sha256: r.get(3)?,
+                enabled: r.get(4)?,
+                package: r.get(5)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn enable_rules(&self, id: &str, on: bool) -> Result<()> {
+        self.db.execute("UPDATE plugin SET enabled=?2 WHERE id=?1", params![id, on])?;
+        Ok(())
+    }
+    pub fn remove_rules(&mut self, id: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM plugin WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM setting WHERE key=?1", [format!("rules.{id}")])?;
+        tx.commit()?;
+        Ok(())
     }
 }
 

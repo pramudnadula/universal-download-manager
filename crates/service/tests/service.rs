@@ -231,3 +231,79 @@ async fn cancel_deletes_unfinished_data_and_closed_schedules_wait() {
     s.save_schedule(&never).unwrap();
     until_state(&s, b, DownloadState::Completed).await;
 }
+
+#[tokio::test]
+async fn site_rules_change_links_but_never_skip_the_policy() {
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path());
+    let pack = |version: u32, to: &str, key: u8| {
+        let p = format!(
+            r#"{{"id":"t","version":{version},"name":"T","rules":[{{"match":"https://page.example.com/view/{{f*}}","to":"{to}"}}]}}"#
+        );
+        udm_rules::sign(&p, &[key; 32]).unwrap()
+    };
+    let first = pack(1, "https://files.example.com/{f}", 1);
+    assert_eq!(s.inspect_rules(&first).unwrap().sites, ["files.example.com", "page.example.com"]);
+    assert!(s.rules().unwrap().is_empty(), "looking does not install");
+    s.install_rules(&first).unwrap();
+    assert!(
+        s.install_rules(&pack(2, "https://files.example.com/{f}", 9)).is_err(),
+        "another publisher cannot update it"
+    );
+    let paused = || AddOptions { start_paused: true, ..Default::default() };
+    let id = add(&s, "https://page.example.com/view/a/b.zip", paused());
+    assert_eq!(s.get(id).unwrap().site, "files.example.com");
+    s.set_settings(Settings { blocked_hosts: vec!["files.example.com".into()], ..s.settings() }).unwrap();
+    assert!(matches!(s.add(link("https://page.example.com/view/b.zip"), paused()).unwrap(), Added::NotAllowed { .. }));
+    s.store().enable_rules("t", false).unwrap();
+    let id = add(&s, "https://page.example.com/view/b.zip", paused());
+    assert_eq!(s.get(id).unwrap().site, "page.example.com");
+    s.store().remove_rules("t").unwrap();
+    assert!(s.rules().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_assistant_sends_only_what_is_allowed() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use udm_assist::{DataClass, ProviderKind};
+    use udm_service::assistant::{Help, NewProvider};
+    let dir = tempfile::tempdir().unwrap();
+    let s = open(dir.path());
+    assert_eq!(s.suggest_name("a.pdf").await.unwrap(), Help::Off);
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = Some(format!("http://{}", l.local_addr().unwrap()));
+    let (tx, mut got) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        loop {
+            let (mut c, _) = l.accept().await.unwrap();
+            let (mut text, mut b) = (String::new(), [0; 4096]);
+            while !text.ends_with('}') {
+                let n = c.read(&mut b).await.unwrap();
+                text += std::str::from_utf8(&b[..n]).unwrap();
+            }
+            tx.send(text).unwrap();
+            let body = r#"{"message":{"content":"setup.exe"}}"#;
+            c.write_all(
+                format!("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    s.set_provider(NewProvider { kind: ProviderKind::Local, model: "m".into(), endpoint, api_key: None }).unwrap();
+    assert_eq!(s.suggest_name("a.pdf").await.unwrap(), Help::ConsentRequired { missing: DataClass::Filename });
+    assert!(got.try_recv().is_err(), "nothing was sent");
+    s.allow_data(DataClass::Filename, true).unwrap();
+    assert!(matches!(s.suggest_name("a.pdf").await.unwrap(), Help::Failed { .. }), "a new extension is not accepted");
+    assert!(got.recv().await.unwrap().contains("a.pdf"));
+
+    let id = add(&s, "https://secret-site.invalid/x.zip?token=abc", AddOptions::default());
+    until_state(&s, id, DownloadState::Failed).await;
+    s.allow_data(DataClass::ErrorCode, true).unwrap();
+    assert!(matches!(s.explain_failure(id).await.unwrap(), Help::Ok { .. }));
+    let sent = got.recv().await.unwrap();
+    assert!(sent.contains("error_code: network") && !sent.contains("secret-site") && !sent.contains("token"));
+    s.remove_provider().unwrap();
+    assert_eq!(s.explain_failure(id).await.unwrap(), Help::Off);
+}
