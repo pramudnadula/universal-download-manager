@@ -4,6 +4,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Only for the extension's browser tests: names under .test lead to a website on
+# this computer. Never turn this on for an app that people use.
+test-site = []
+
 [dependencies]
 futures-util = "0.3.34"
 httpdate = "1.0.4"

@@ -510,6 +510,25 @@ impl Service {
         Ok(())
     }
 
+    /// A download as it is right now. The saved state is a little behind while
+    /// it runs. Only for who added it, so others cannot look around.
+    pub fn progress_of(&self, id: DownloadId, asked_by: &str) -> Result<View> {
+        let mut v = {
+            let store = self.store();
+            if !store.request_key(id)?.is_some_and(|k| k.starts_with(asked_by)) {
+                return Err(ServiceError::NotFound);
+            }
+            view(&store, store.get(id)?.ok_or(ServiceError::NotFound)?)?
+        };
+        if let Some(r) = self.0.running.lock().unwrap().get(&id).filter(|_| v.state == DownloadState::Running) {
+            v.received = r.counter.received.load(Ordering::Relaxed);
+            if r.counter.total_known.load(Ordering::Relaxed) {
+                v.total = Some(r.counter.total.load(Ordering::Relaxed));
+            }
+        }
+        Ok(v)
+    }
+
     /// Uses a fresh link for a download whose old link expired.
     pub fn replace_link(&self, id: DownloadId, url: &str, private_confirmed: bool) -> Result<Added> {
         let d = self.store().get(id)?.ok_or(ServiceError::NotFound)?;

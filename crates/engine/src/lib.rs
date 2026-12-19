@@ -7,6 +7,8 @@
 mod error;
 mod finish;
 mod http;
+#[cfg(feature = "test-site")]
+pub use http::test_site;
 mod limit;
 
 pub use error::EngineError;

@@ -7,7 +7,6 @@ use crate::{
     write_frame,
 };
 use std::{
-    collections::HashSet,
     io,
     path::Path,
     sync::{Arc, Mutex},
@@ -17,7 +16,6 @@ use tokio::{
     io::{AsyncRead, AsyncWrite},
     sync::{Semaphore, broadcast},
 };
-use udm_core::DownloadId;
 use udm_service::{AddOptions, Added, Options, Pick, Qualities, Service, ServiceError};
 
 const MAX_CLIENTS: usize = 16;
@@ -92,15 +90,14 @@ impl Link {
         if client.browser.len() > 32 || client.extension_id.len() > 128 {
             return Ok(());
         }
-        let mut mine = HashSet::new();
         while let Some(body) = read_frame(&mut socket).await? {
-            let reply = self.answer(&client, &body, &mut mine).await;
+            let reply = self.answer(&client, &body).await;
             write_frame(&mut socket, &reply.to_bytes()).await?;
         }
         Ok(())
     }
 
-    async fn answer(&self, client: &Client, body: &[u8], mine: &mut HashSet<DownloadId>) -> Reply {
+    async fn answer(&self, client: &Client, body: &[u8]) -> Reply {
         let raw: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
         let request_id: String = raw["requestId"].as_str().unwrap_or_default().chars().take(64).collect();
         // An unknown version gets an answer that both sides can read.
@@ -159,26 +156,21 @@ impl Link {
                 let site = self.0.service.describe_site(&page_url, MAX_THUMBNAIL).await;
                 Ok(ReplyBody::Site { site: site.map(Box::new) })
             }
-            RequestBody::Status { id } if mine.contains(&id) => match self.0.service.get(id) {
-                Ok(v) => Ok(ReplyBody::Status {
+            // An extension cannot look up downloads that it did not start.
+            RequestBody::Status { id } => match self.0.service.progress_of(id, &owner(client)) {
+                Ok(d) => Ok(ReplyBody::Status {
                     id,
-                    state: v.state,
-                    received: v.received,
-                    total: v.total,
-                    error_code: v.error_code,
+                    state: d.state,
+                    received: d.received,
+                    total: d.total,
+                    error_code: d.error_code,
+                    name: (v > 1).then_some(d.name),
                 }),
                 Err(_) => Err(ErrorCode::BadRequest),
             },
-            // An extension cannot look up downloads that it did not start.
-            RequestBody::Status { .. } => Err(ErrorCode::BadRequest),
         };
         match body {
-            Ok(body) => {
-                if let ReplyBody::Accepted { id } = body {
-                    mine.insert(id);
-                }
-                Reply { v, request_id, body }
-            }
+            Ok(body) => Reply { v, request_id, body },
             Err(code) => Reply::error(v, request_id, code),
         }
     }

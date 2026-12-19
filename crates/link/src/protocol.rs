@@ -121,6 +121,9 @@ pub enum ReplyBody {
         received: u64,
         total: Option<u64>,
         error_code: Option<String>,
+        /// Since version 2.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
     },
     Error {
         code: ErrorCode,

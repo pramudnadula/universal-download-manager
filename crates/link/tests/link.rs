@@ -135,6 +135,11 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     for bad in [json!({"video":"x".repeat(101)}), json!({"path":"/etc/passwd"}), json!("best")] {
         assert_eq!(b.ask(two("24", film(bad))).await["code"], "bad_request");
     }
+    let status = |id: &udm_core::DownloadId| json!({"type":"status","id":id});
+    let r = b.ask(two("24a", status(&id))).await;
+    assert_eq!((&r["type"], &r["name"]), (&json!("status"), &json!("My_ film.mp4")));
+    let mut later = Browserish::start(dir.path());
+    assert_eq!(later.ask(two("24b", status(&id))).await["type"], "status", "also after a new connection");
     let renew = |id: &str, url: &str| json!({"type":"renew","id":id,"url":url});
     let text = id.to_string();
     for (n, url, used) in [
@@ -149,6 +154,7 @@ async fn an_extension_needs_approval_and_stays_inside_its_limits() {
     let Ok(udm_service::Added::Accepted { id: own }) = s.add(own, Default::default()) else { panic!() };
     let r = b.ask(two("28", renew(&own.to_string(), "https://example.com/own.zip?Expires=1"))).await;
     assert_eq!(r["used"], false, "downloads that the user added in the app are not the extension's");
+    assert_eq!(b.ask(two("28a", status(&own))).await["code"], "bad_request", "nor can it look at them");
     let options = |url: &str| json!({"type":"options","candidate":{"url":url,"kind":"hls"}});
     assert_eq!(b.ask(two("29", options("http://127.0.0.1:9/a.m3u8"))).await["verdict"]["reason"], "private_address");
     assert_eq!(b.ask(two("30", options("https://example.invalid/a.m3u8"))).await["code"], "unreachable");

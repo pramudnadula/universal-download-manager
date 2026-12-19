@@ -24,12 +24,33 @@ pub struct Meta {
     pub content_type: Option<String>,
 }
 
+/// A website on this computer that stands for every name under `.test`. The
+/// names are reserved for tests, so no real website is affected.
+#[cfg(feature = "test-site")]
+pub mod test_site {
+    use std::{net::SocketAddr, sync::OnceLock};
+    static SITE: OnceLock<(SocketAddr, reqwest::Certificate)> = OnceLock::new();
+
+    /// Call it before the engine starts.
+    pub fn set(address: SocketAddr, certificate: &[u8]) -> Result<(), reqwest::Error> {
+        let _ = SITE.set((address, reqwest::Certificate::from_pem(certificate)?));
+        Ok(())
+    }
+    pub(super) fn get() -> Option<&'static (SocketAddr, reqwest::Certificate)> {
+        SITE.get()
+    }
+}
+
 /// Looks up names and drops private results, so a public name cannot point the
 /// app at the user's own network. The connection uses exactly these addresses.
 struct PublicOnly;
 impl Resolve for PublicOnly {
     fn resolve(&self, name: Name) -> Resolving {
         Box::pin(async move {
+            #[cfg(feature = "test-site")]
+            if let Some((site, _)) = test_site::get().filter(|_| name.as_str().ends_with(".test")) {
+                return Ok(Box::new(std::iter::once(*site)) as Addrs);
+            }
             let all = tokio::net::lookup_host((name.as_str(), 0)).await?;
             let public: Vec<SocketAddr> = all.filter(|a| !is_private_ip(a.ip())).collect();
             if public.is_empty() {
@@ -64,6 +85,11 @@ pub(crate) fn client(allow_private: bool) -> Result<Client, reqwest::Error> {
         .referer(false)
         // Separate connections are the point of splitting a file.
         .http1_only();
+    #[cfg(feature = "test-site")]
+    let builder = match test_site::get() {
+        Some((_, cert)) => builder.tls_certs_merge([cert.clone()]),
+        None => builder,
+    };
     if allow_private { builder } else { builder.dns_resolver(Arc::new(PublicOnly)) }.build()
 }
 
