@@ -1,10 +1,8 @@
 //! Started by the browser. It only passes messages between the extension and
 //! the app, and has no other abilities.
 
-#[cfg(unix)]
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
-    use tokio::net::UnixStream;
     use udm_link::{
         protocol::{ErrorCode, Reply},
         read_frame, write_frame,
@@ -16,7 +14,7 @@ async fn main() {
         std::process::exit(2);
     };
     let (mut input, mut output) = (tokio::io::stdin(), tokio::io::stdout());
-    let mut app: Option<UnixStream> = None;
+    let mut app = None;
     while let Ok(Some(message)) = read_frame(&mut input).await {
         // Try again on every message, because the app may have started since.
         if app.is_none() {
@@ -41,10 +39,9 @@ async fn main() {
     std::process::exit(0);
 }
 
-#[cfg(unix)]
 mod host {
-    use tokio::net::UnixStream;
-    use udm_link::{protocol::Client, socket_path, write_frame};
+    use tokio::io::{AsyncRead, AsyncWrite};
+    use udm_link::{protocol::Client, socket_path, transport, write_frame};
 
     /// Chromium passes the extension's address. Firefox passes the manifest
     /// path, then the extension id.
@@ -56,15 +53,9 @@ mod host {
         Some(Client { browser: "firefox".into(), extension_id: args.get(1)?.clone() })
     }
 
-    pub async fn connect(client: &Client) -> Option<UnixStream> {
-        let mut s = UnixStream::connect(socket_path()?).await.ok()?;
+    pub async fn connect(client: &Client) -> Option<impl AsyncRead + AsyncWrite + Unpin + use<>> {
+        let mut s = transport::connect(&socket_path()?).await.ok()?;
         write_frame(&mut s, &serde_json::to_vec(client).ok()?).await.ok()?;
         Some(s)
     }
-}
-
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("The browser connection is not available on Windows yet.");
-    std::process::exit(2);
 }

@@ -1,0 +1,44 @@
+# Tests the app on Windows and builds its installer.
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/*/package-lock.json
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - run: choco install ffmpeg -y --no-progress
+      - run: npm ci --prefix apps/desktop
+      - run: npm ci --prefix apps/extension
+      - run: npm --prefix apps/desktop run build
+      - run: cargo test --workspace --no-fail-fast
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: npm --prefix apps/desktop test
+      - run: npm --prefix apps/extension test
+      - run: npm --prefix apps/extension run build
+      - run: npm --prefix apps/desktop run bundle
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: browser-extension
+          path: apps/extension/dist/chrome-mv3
+          if-no-files-found: error

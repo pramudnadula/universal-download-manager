@@ -25,7 +25,11 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 
 ## Not tested
 
-- Windows and Linux. The browser connection is not written for Windows.
+- Windows. The browser connection (a private named pipe and the registry) and
+  the installer settings are written, and all Rust code passes a Windows type
+  check, but nothing has run on Windows yet. `.github/workflows/windows.yml`
+  runs the tests there and builds the installer.
+- Linux.
 - Chrome, Edge and Firefox with the real extension.
 - Joining WebM tracks, and other video or sound formats.
 - The light appearance, and installing site rules through the app's window.

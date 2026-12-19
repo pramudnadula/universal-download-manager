@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
@@ -9,9 +8,9 @@ use udm_engine::Tuning;
 use udm_link::{
     protocol::Client,
     read_frame,
-    register::{self, Browser},
+    register::{self, Browser, Place},
     server::Link,
-    write_frame,
+    transport, write_frame,
 };
 use udm_service::{Service, Store};
 
@@ -107,47 +106,67 @@ async fn the_browser_keeps_a_download_the_app_cannot_get() {
 
 #[tokio::test]
 async fn bad_frames_end_only_that_connection_and_the_socket_is_private() {
-    use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let (s, _link) = app(dir.path());
     let path = dir.path().join("link.sock");
-    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
     assert!(Link::start(s, &path).is_err(), "a second app cannot take the socket");
-    let mut raw = tokio::net::UnixStream::connect(&path).await.unwrap();
+    let mut raw = transport::connect(&path).await.unwrap();
     raw.write_all(&u32::MAX.to_ne_bytes()).await.unwrap();
     assert!(read_frame(&mut raw).await.ok().flatten().is_none());
     let mut b = Browserish::start(dir.path());
     assert_eq!(b.ask(json!({"v":1,"requestId":"1","type":"hello"})).await["type"], "ready");
 }
 
+fn place(home: &Path) -> Place {
+    // On Windows this is a test key, removed again below.
+    Place { home: home.into(), registry: r"Software\org.udm.test".into() }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn many_extensions_can_connect_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_s, _link) = app(dir.path());
+    let mut all: Vec<_> = (0..8).map(|_| Browserish::start(dir.path())).collect();
+    for b in &mut all {
+        assert_eq!(b.ask(json!({"v":1,"requestId":"1","type":"hello"})).await["type"], "ready");
+    }
+}
+
 #[test]
 fn browser_registration_names_only_our_extension() {
     let home = tempfile::tempdir().unwrap();
+    let place = place(home.path());
     let host = home.path().join("udm-host");
-    assert!(register::connect(Browser::Chrome, home.path(), &host).is_err());
+    assert!(register::connect(Browser::Chrome, &place, &host).is_err());
     std::fs::write(&host, "").unwrap();
     for b in Browser::ALL {
-        assert!(!b.is_connected(home.path(), &host));
-        let p = register::connect(b, home.path(), &host).unwrap();
+        assert!(!b.is_connected(&place, &host));
+        let p = register::connect(b, &place, &host).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
         let allowed = if b == Browser::Firefox { &v["allowed_extensions"] } else { &v["allowed_origins"] };
         assert_eq!(allowed.as_array().unwrap().len(), 1);
-        assert!(b.is_connected(home.path(), &host));
-        register::disconnect(b, home.path()).unwrap();
-        assert!(!b.is_connected(home.path(), &host));
+        assert!(b.is_connected(&place, &host));
+        register::disconnect(b, &place).unwrap();
+        assert!(!b.is_connected(&place, &host));
     }
 }
 
 #[cfg(target_os = "macos")]
 #[test]
 fn brave_on_a_mac_uses_the_folder_it_really_reads() {
-    use udm_link::register::{self, Browser};
     let home = tempfile::tempdir().unwrap();
+    let place = place(home.path());
     let host = home.path().join("udm-host");
     std::fs::write(&host, "").unwrap();
-    let p = register::connect(Browser::Brave, home.path(), &host).unwrap();
+    let p = register::connect(Browser::Brave, &place, &host).unwrap();
     assert!(p.ends_with("Google/Chrome/NativeMessagingHosts/org.udm.host.json"));
-    assert!(Browser::Chrome.is_connected(home.path(), &host));
-    register::disconnect(Browser::Chrome, home.path()).unwrap();
-    assert!(!Browser::Brave.is_connected(home.path(), &host));
+    assert!(Browser::Chrome.is_connected(&place, &host));
+    register::disconnect(Browser::Chrome, &place).unwrap();
+    assert!(!Browser::Brave.is_connected(&place, &host));
 }

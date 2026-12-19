@@ -33,13 +33,15 @@ npm --prefix apps/desktop run bundle:debug
 npm --prefix apps/extension run build
 ```
 
-The app is placed in `target/debug/bundle`. Load the folder
+The app is placed in `target/debug/bundle`. On Windows this is an installer in
+the `nsis` folder. It is not signed, so Windows may show a warning. Load the folder
 `apps/extension/dist/chrome-mv3` as an unpacked extension (not `apps/extension`
 itself, which holds only the source), then use Connect
 in the app's settings and allow the extension when the app asks.
 
 Streams with separate sound and video need [FFmpeg](https://ffmpeg.org) on the
-computer. On a Mac: `brew install ffmpeg`. Everything else works without it.
+computer. On a Mac: `brew install ffmpeg`. On Windows:
+`winget install ffmpeg`. Everything else works without it.
 
 ## Test
 

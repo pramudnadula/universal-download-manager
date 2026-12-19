@@ -34,7 +34,8 @@ fn main() {
             // Tests can use a separate folder, so they never touch real data.
             let data = match std::env::var_os("UDM_DATA_DIR") {
                 Some(d) => d.into(),
-                None => app.path().app_data_dir()?,
+                // The browser's host program uses the same function to find the app.
+                None => udm_link::data_dir().map_or_else(|| app.path().app_data_dir(), Ok)?,
             };
             std::fs::create_dir_all(&data)?;
             let downloads = match std::env::var_os("UDM_DOWNLOAD_DIR") {
