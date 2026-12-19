@@ -34,6 +34,14 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
   form, which was opened but never sent. The pages themselves were local copies.
 - The refusal with title, picture and official page in the app's window, with
   stand-in answers from the app.
+- Finding media, in hidden Chrome with the real extension and a local test site
+  that uses hls.js and dash.js. It covers files, HLS and DASH with and without an
+  ending in their links, redirects, several players, late and replaced players,
+  page changes without a reload, adverts, shadow roots, frames, workers,
+  fullscreen, DRM, pieces, and expired and renewed links. Each case must give
+  exactly the right media, once, and nothing else in between. Run it with
+  `npm --prefix apps/extension run test:browser`. It needs Chrome, FFmpeg, OpenSSL
+  and Rust on a Mac.
 - Choosing a quality in the app's window, with stand-in answers from the app.
 - Site rules and the assistant's consent checks (automated tests). The
   assistant ran only against stand-in servers, never a real model.
@@ -47,7 +55,7 @@ Last checked on 19 December 2026, on one Mac with Apple silicon.
 - The app for Intel Macs. It is built on a Mac with Apple silicon and was never
   opened on an Intel Mac.
 - Linux.
-- Edge and Firefox with the real extension.
+- Edge and Firefox with the real extension. The Firefox version was only built.
 - The browser's own question when the download button is turned on, and the
   button on real video sites. Players that hide their links are not found.
 - Joining WebM tracks, and other video or sound formats.

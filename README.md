@@ -63,9 +63,10 @@ go to **System Settings > Privacy & Security** and choose **Open Anyway**.
 
 **Download button on videos (optional):** click the extension's icon and turn on
 **Show a download button on videos**. Your browser asks you to let the extension
-read the websites you visit. The extension uses this to notice video links. It
-keeps them only in the open page, and sends a link to the app only when you click
-it. Turning the option off removes the permission.
+read the websites you visit. The extension uses this to notice videos and the
+type and size of media files. It keeps these links in the browser's memory until
+you close the tab, never on disk, and not for private windows. It sends a link to
+the app only when you click it. Turning the option off removes the permission.
 
 ## Build it yourself
 
@@ -90,6 +91,7 @@ holds only the source.
 cargo test --workspace
 npm --prefix apps/desktop test
 npm --prefix apps/extension test
+npm --prefix apps/extension run test:browser   # on a Mac, with Chrome and FFmpeg
 ```
 
 Without FFmpeg, the test for joining sound and video only checks the message.

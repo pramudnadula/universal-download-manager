@@ -13,6 +13,12 @@
   Facebook, Instagram, TikTok, X, Twitch and Reddit by their links, because these
   websites do not allow it or we could not confirm that they do. Downloads that
   the website itself starts in your browser still work.
+- New: the extension finds streams and files whose links have no ending such as
+  `.mp4`, and gives each video on a page its own download button.
+- New: with the download button on, the extension also reads the type and size of
+  media responses. It keeps them in memory only and sends none of them anywhere.
+- Fixed: pieces of a video, or a list of one quality, are no longer offered as
+  separate downloads.
 - New: report an unsupported website through a GitHub form.
 
 ## 0.1.1
