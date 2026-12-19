@@ -1,0 +1,139 @@
+#![cfg(unix)]
+use serde_json::{Value, json};
+use std::{path::Path, process::Stdio, time::Duration};
+use tokio::{
+    io::AsyncWriteExt,
+    process::{Child, Command},
+};
+use udm_engine::Tuning;
+use udm_link::{
+    protocol::Client,
+    read_frame,
+    register::{self, Browser},
+    server::Link,
+    write_frame,
+};
+use udm_service::{Service, Store};
+
+const ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+fn app(dir: &Path) -> (Service, Link) {
+    let s = Service::start(Store::open(&dir.join("a.db")).unwrap(), &dir.join("dl"), Tuning::default()).unwrap();
+    let l = Link::start(s.clone(), &dir.join("link.sock")).unwrap();
+    (s, l)
+}
+/// The real host program, started the way a browser starts it.
+struct Browserish(Child);
+impl Browserish {
+    fn start(dir: &Path) -> Self {
+        Self(
+            Command::new(env!("CARGO_BIN_EXE_udm-host"))
+                .arg(format!("chrome-extension://{ID}/"))
+                .env("UDM_DATA_DIR", dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap(),
+        )
+    }
+    async fn ask(&mut self, v: Value) -> Value {
+        write_frame(self.0.stdin.as_mut().unwrap(), &serde_json::to_vec(&v).unwrap()).await.unwrap();
+        let r =
+            tokio::time::timeout(Duration::from_secs(10), read_frame(self.0.stdout.as_mut().unwrap())).await.unwrap();
+        serde_json::from_slice(&r.unwrap().unwrap()).unwrap()
+    }
+}
+fn propose(id: &str, url: &str) -> Value {
+    json!({"v":1,"requestId":id,"type":"propose","candidate":{"url":url,"kind":"file"}})
+}
+
+#[tokio::test]
+async fn an_extension_needs_approval_and_stays_inside_its_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = Browserish::start(dir.path());
+    let hello = json!({"v":1,"requestId":"1","type":"hello","extensionVersion":"0.1.0"});
+    assert_eq!(b.ask(hello.clone()).await["code"], "app_not_running");
+    let (s, link) = app(dir.path());
+    let r = b.ask(hello.clone()).await;
+    assert_eq!((&r["type"], &r["approved"], &r["requestId"]), (&json!("ready"), &json!(false), &json!("1")));
+    assert_eq!(b.ask(propose("2", "https://example.com/a.zip")).await["code"], "not_approved");
+    assert!(s.list().unwrap().is_empty());
+
+    let stranger = Client { browser: "chromium".into(), extension_id: "never-asked".into() };
+    link.decide(&stranger, true).unwrap();
+    assert!(!s.store().client_approved("chromium", "never-asked").unwrap());
+    let asked = link.waiting();
+    assert_eq!(asked, [Client { browser: "chromium".into(), extension_id: ID.into() }]);
+    link.decide(&asked[0], true).unwrap();
+    assert_eq!(b.ask(hello).await["approved"], true);
+
+    // A local address cannot be confirmed from the browser.
+    let r = b.ask(propose("3", "http://127.0.0.1:9/a.zip")).await;
+    assert_eq!((&r["type"], &r["verdict"]["reason"]), (&json!("verdict"), &json!("private_address")));
+    let mut sneaky = propose("4", "http://127.0.0.1:9/a.zip");
+    sneaky["candidate"]["privateAddressConfirmed"] = json!(true);
+    assert_eq!(b.ask(sneaky).await["code"], "bad_request");
+    let mut drm = propose("5", "https://example.com/a.mp4");
+    drm["candidate"]["encryptedMediaSeen"] = json!(true);
+    assert_eq!(b.ask(drm).await["verdict"]["reason"], "drm_protected");
+
+    s.set_settings(udm_service::Settings { max_active: 1, ..Default::default() }).unwrap();
+    let r = b.ask(propose("6", "https://example.invalid/a.zip")).await;
+    assert_eq!(r["type"], "accepted");
+    assert_eq!(b.ask(propose("6", "https://example.invalid/a.zip")).await["id"], r["id"], "a repeat adds nothing");
+    assert_eq!(s.list().unwrap().len(), 1);
+    assert_eq!(b.ask(json!({"v":1,"requestId":"7","type":"status","id":r["id"]})).await["type"], "status");
+    let other = udm_core::DownloadId::new();
+    assert_eq!(b.ask(json!({"v":1,"requestId":"8","type":"status","id":other})).await["code"], "bad_request");
+    assert_eq!(b.ask(json!({"v":2,"requestId":"9","type":"hello"})).await["code"], "version_mismatch");
+    assert_eq!(b.ask(json!({"v":1,"requestId":"10","type":"delete_everything"})).await["code"], "bad_request");
+
+    s.store().revoke_client("chromium", ID).unwrap();
+    assert_eq!(b.ask(propose("11", "https://example.com/b.zip")).await["code"], "not_approved");
+}
+
+#[tokio::test]
+async fn the_browser_keeps_a_download_the_app_cannot_get() {
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _link) = app(dir.path());
+    s.store().approve_client("chromium", ID).unwrap();
+    let mut b = Browserish::start(dir.path());
+    let mut p = propose("1", "https://example.invalid/a.zip");
+    p["takeOver"] = json!({"totalBytes": 10});
+    assert_eq!(b.ask(p).await["code"], "cannot_take_over");
+    assert!(s.list().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bad_frames_end_only_that_connection_and_the_socket_is_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (s, _link) = app(dir.path());
+    let path = dir.path().join("link.sock");
+    assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(Link::start(s, &path).is_err(), "a second app cannot take the socket");
+    let mut raw = tokio::net::UnixStream::connect(&path).await.unwrap();
+    raw.write_all(&u32::MAX.to_ne_bytes()).await.unwrap();
+    assert!(read_frame(&mut raw).await.ok().flatten().is_none());
+    let mut b = Browserish::start(dir.path());
+    assert_eq!(b.ask(json!({"v":1,"requestId":"1","type":"hello"})).await["type"], "ready");
+}
+
+#[test]
+fn browser_registration_names_only_our_extension() {
+    let home = tempfile::tempdir().unwrap();
+    let host = home.path().join("udm-host");
+    assert!(register::connect(Browser::Chrome, home.path(), &host).is_err());
+    std::fs::write(&host, "").unwrap();
+    for b in Browser::ALL {
+        assert!(!b.is_connected(home.path(), &host));
+        let p = register::connect(b, home.path(), &host).unwrap();
+        let v: Value = serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+        let allowed = if b == Browser::Firefox { &v["allowed_extensions"] } else { &v["allowed_origins"] };
+        assert_eq!(allowed.as_array().unwrap().len(), 1);
+        assert!(b.is_connected(home.path(), &host));
+        register::disconnect(b, home.path()).unwrap();
+        assert!(!b.is_connected(home.path(), &host));
+    }
+}

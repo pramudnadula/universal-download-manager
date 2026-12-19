@@ -109,6 +109,11 @@ impl HttpEngine {
         if job.allow_private() { self.any.clone() } else { self.public.clone() }
     }
 
+    /// Asks the server about a file without downloading it.
+    pub async fn check(&self, job: &ApprovedJob) -> Result<Meta, EngineError> {
+        Ok(http::probe(&self.client(job), job.url()).await?.0)
+    }
+
     /// Fetches a small text document, such as a playlist, up to `max` bytes.
     /// Returns the address it finally came from, for resolving relative links.
     pub async fn fetch_small(

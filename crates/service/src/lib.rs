@@ -253,6 +253,18 @@ impl Service {
         Ok(Added::NotAllowed { verdict })
     }
 
+    /// Checks that the app would get the same file as the browser. Sites that
+    /// need the browser's sign-in fail here, and the browser keeps its download.
+    pub async fn can_take_over(&self, c: &Candidate, expected: Option<u64>) -> bool {
+        let Ok(job) = policy::approve(DownloadId::new(), c, &self.context(false)) else { return false };
+        let check = tokio::time::timeout(Duration::from_secs(15), self.0.engine.check(&job)).await;
+        let Ok(Ok(meta)) = check else { return false };
+        match expected {
+            Some(size) => meta.total == Some(size),
+            None => meta.content_type.as_deref() != Some("text/html"),
+        }
+    }
+
     pub fn list(&self) -> Result<Vec<View>> {
         let store = self.store();
         store.list()?.into_iter().map(|d| view(&store, d)).collect()
